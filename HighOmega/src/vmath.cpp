@@ -245,7 +245,7 @@ vec3 vec3::normalized() const
 		return (*this) / len;
 	}
 }
-vec3 & HIGHOMEGA::MATH::vec3::pointwiseMul(vec3 & rhs)
+vec3 & HIGHOMEGA::MATH::vec3::pointwiseMul(const vec3 & rhs)
 {
 	__declspec(align(16)) float _1_a[4] = { x,y,z,0.0f }, res_a[4];
 	__m128 *_1_p = (__m128 *)_1_a, _2_p = _mm_set_ps(0.0f, rhs.z, rhs.y, rhs.x), *res_p = (__m128 *)res_a;
@@ -289,25 +289,7 @@ bool vec3::operator!= (const vec3& rhs) const
 
 mat4::mat4()
 {
-	this->i[0][0] = 0;
-	this->i[0][1] = 0;
-	this->i[0][2] = 0;
-	this->i[0][3] = 0;
-
-	this->i[1][0] = 0;
-	this->i[1][1] = 0;
-	this->i[1][2] = 0;
-	this->i[1][3] = 0;
-
-	this->i[2][0] = 0;
-	this->i[2][1] = 0;
-	this->i[2][2] = 0;
-	this->i[2][3] = 0;
-
-	this->i[3][0] = 0;
-	this->i[3][1] = 0;
-	this->i[3][2] = 0;
-	this->i[3][3] = 0;
+	std::memset(this->i, 0, sizeof(this->i));
 }
 mat4::mat4(float _11, float _12, float _13, float _14,
 	float _21, float _22, float _23, float _24,
@@ -321,25 +303,7 @@ mat4::mat4(float _11, float _12, float _13, float _14,
 }
 mat4& mat4::operator=(const mat4& in)
 {
-	this->i[0][0] = in.i[0][0];
-	this->i[0][1] = in.i[0][1];
-	this->i[0][2] = in.i[0][2];
-	this->i[0][3] = in.i[0][3];
-
-	this->i[1][0] = in.i[1][0];
-	this->i[1][1] = in.i[1][1];
-	this->i[1][2] = in.i[1][2];
-	this->i[1][3] = in.i[1][3];
-
-	this->i[2][0] = in.i[2][0];
-	this->i[2][1] = in.i[2][1];
-	this->i[2][2] = in.i[2][2];
-	this->i[2][3] = in.i[2][3];
-
-	this->i[3][0] = in.i[3][0];
-	this->i[3][1] = in.i[3][1];
-	this->i[3][2] = in.i[3][2];
-	this->i[3][3] = in.i[3][3];
+	std::memcpy(this->i, in.i, sizeof(in.i));
 	return *this;
 }
 mat4 mat4::operator+(const mat4& in) const
@@ -358,10 +322,7 @@ mat4 mat4::operator+(const mat4& in) const
 	__m256 *_1_p2 = (__m256 *)&i1[8], *_2_p2 = (__m256 *)&i2[8], *res_p2 = (__m256 *)&i3[8];
 	*res_p1 = _mm256_add_ps(*_1_p1, *_2_p1);
 	*res_p2 = _mm256_add_ps(*_1_p2, *_2_p2);
-	out.i[0][0] = i3[0]; out.i[0][1] = i3[1]; out.i[0][2] = i3[2]; out.i[0][3] = i3[3];
-	out.i[1][0] = i3[4]; out.i[1][1] = i3[5]; out.i[1][2] = i3[6]; out.i[1][3] = i3[7];
-	out.i[2][0] = i3[8]; out.i[2][1] = i3[9]; out.i[2][2] = i3[10]; out.i[2][3] = i3[11];
-	out.i[3][0] = i3[12]; out.i[3][1] = i3[13]; out.i[3][2] = i3[14]; out.i[3][3] = i3[15];
+	std::memcpy(out.i, i3, sizeof(i3));
 	return out;
 }
 mat4 mat4::operator-(const mat4& in) const
@@ -380,10 +341,7 @@ mat4 mat4::operator-(const mat4& in) const
 	__m256 *_1_p2 = (__m256 *)&i1[8], *_2_p2 = (__m256 *)&i2[8], *res_p2 = (__m256 *)&i3[8];
 	*res_p1 = _mm256_sub_ps(*_1_p1, *_2_p1);
 	*res_p2 = _mm256_sub_ps(*_1_p2, *_2_p2);
-	out.i[0][0] = i3[0]; out.i[0][1] = i3[1]; out.i[0][2] = i3[2]; out.i[0][3] = i3[3];
-	out.i[1][0] = i3[4]; out.i[1][1] = i3[5]; out.i[1][2] = i3[6]; out.i[1][3] = i3[7];
-	out.i[2][0] = i3[8]; out.i[2][1] = i3[9]; out.i[2][2] = i3[10]; out.i[2][3] = i3[11];
-	out.i[3][0] = i3[12]; out.i[3][1] = i3[13]; out.i[3][2] = i3[14]; out.i[3][3] = i3[15];
+	std::memcpy(out.i, i3, sizeof(i3));
 	return out;
 }
 mat4 mat4::operator* (const float n) const
@@ -399,10 +357,7 @@ mat4 mat4::operator* (const float n) const
 	__m256 fact = _mm256_set_ps(n, n, n, n, n, n, n, n);
 	*res_p1 = _mm256_mul_ps(*_i1p1, fact);
 	*res_p2 = _mm256_mul_ps(*_i1p2, fact);
-	out.i[0][0] = i2[0]; out.i[0][1] = i2[1]; out.i[0][2] = i2[2]; out.i[0][3] = i2[3];
-	out.i[1][0] = i2[4]; out.i[1][1] = i2[5]; out.i[1][2] = i2[6]; out.i[1][3] = i2[7];
-	out.i[2][0] = i2[8]; out.i[2][1] = i2[9]; out.i[2][2] = i2[10]; out.i[2][3] = i2[11];
-	out.i[3][0] = i2[12]; out.i[3][1] = i2[13]; out.i[3][2] = i2[14]; out.i[3][3] = i2[15];
+	std::memcpy(out.i, i2, sizeof(i2));
 	return out;
 }
 mat4 mat4::operator* (const mat4& in) const
@@ -458,10 +413,7 @@ mat4 mat4::operator/(const float n) const
 	__m256 fact = _mm256_set_ps(n, n, n, n, n, n, n, n);
 	*res_p1 = _mm256_div_ps(*_i1p1, fact);
 	*res_p2 = _mm256_div_ps(*_i1p2, fact);
-	out.i[0][0] = i3[0]; out.i[0][1] = i3[1]; out.i[0][2] = i3[2]; out.i[0][3] = i3[3];
-	out.i[1][0] = i3[4]; out.i[1][1] = i3[5]; out.i[1][2] = i3[6]; out.i[1][3] = i3[7];
-	out.i[2][0] = i3[8]; out.i[2][1] = i3[9]; out.i[2][2] = i3[10]; out.i[2][3] = i3[11];
-	out.i[3][0] = i3[12]; out.i[3][1] = i3[13]; out.i[3][2] = i3[14]; out.i[3][3] = i3[15];
+	std::memcpy(out.i, i3, sizeof(i3));
 	return out;
 }
 mat4& mat4::operator+=(const mat4& in)
@@ -479,10 +431,7 @@ mat4& mat4::operator+=(const mat4& in)
 	__m256 *_i1p2 = (__m256 *)&i1[8], *_i2p2 = (__m256 *)&i2[8], *res_p2 = (__m256 *)&i3[8];
 	*res_p1 = _mm256_add_ps(*_i1p1, *_i2p1);
 	*res_p2 = _mm256_add_ps(*_i1p2, *_i2p2);
-	i[0][0] = i3[0]; i[0][1] = i3[1]; i[0][2] = i3[2]; i[0][3] = i3[3];
-	i[1][0] = i3[4]; i[1][1] = i3[5]; i[1][2] = i3[6]; i[1][3] = i3[7];
-	i[2][0] = i3[8]; i[2][1] = i3[9]; i[2][2] = i3[10]; i[2][3] = i3[11];
-	i[3][0] = i3[12]; i[3][1] = i3[13]; i[3][2] = i3[14]; i[3][3] = i3[15];
+	std::memcpy(i, i3, sizeof(i3));
 	return *this;
 }
 mat4& mat4::operator-=(const mat4& in)
@@ -500,10 +449,7 @@ mat4& mat4::operator-=(const mat4& in)
 	__m256 *_i1p2 = (__m256 *)&i1[8], *_i2p2 = (__m256 *)&i2[8], *res_p2 = (__m256 *)&i3[8];
 	*res_p1 = _mm256_sub_ps(*_i1p1, *_i2p1);
 	*res_p2 = _mm256_sub_ps(*_i1p2, *_i2p2);
-	i[0][0] = i3[0]; i[0][1] = i3[1]; i[0][2] = i3[2]; i[0][3] = i3[3];
-	i[1][0] = i3[4]; i[1][1] = i3[5]; i[1][2] = i3[6]; i[1][3] = i3[7];
-	i[2][0] = i3[8]; i[2][1] = i3[9]; i[2][2] = i3[10]; i[2][3] = i3[11];
-	i[3][0] = i3[12]; i[3][1] = i3[13]; i[3][2] = i3[14]; i[3][3] = i3[15];
+	std::memcpy(i, i3, sizeof(i3));
 	return *this;
 }
 mat4& mat4::operator*=(const float n)
@@ -518,10 +464,7 @@ mat4& mat4::operator*=(const float n)
 	__m256 fact = _mm256_set_ps(n, n, n, n, n, n, n, n);
 	*res_p1 = _mm256_mul_ps(*_i1p1, fact);
 	*res_p2 = _mm256_mul_ps(*_i1p2, fact);
-	i[0][0] = i3[0]; i[0][1] = i3[1]; i[0][2] = i3[2]; i[0][3] = i3[3];
-	i[1][0] = i3[4]; i[1][1] = i3[5]; i[1][2] = i3[6]; i[1][3] = i3[7];
-	i[2][0] = i3[8]; i[2][1] = i3[9]; i[2][2] = i3[10]; i[2][3] = i3[11];
-	i[3][0] = i3[12]; i[3][1] = i3[13]; i[3][2] = i3[14]; i[3][3] = i3[15];
+	std::memcpy(i, i3, sizeof(i3));
 	return *this;
 }
 mat4 & HIGHOMEGA::MATH::mat4::operator*=(const mat4 & in)
@@ -560,57 +503,16 @@ mat4& mat4::operator/=(const float n)
 	__m256 fact = _mm256_set_ps(n, n, n, n, n, n, n, n);
 	*res_p1 = _mm256_div_ps(*_i1p1, fact);
 	*res_p2 = _mm256_div_ps(*_i1p2, fact);
-	i[0][0] = i3[0]; i[0][1] = i3[1]; i[0][2] = i3[2]; i[0][3] = i3[3];
-	i[1][0] = i3[4]; i[1][1] = i3[5]; i[1][2] = i3[6]; i[1][3] = i3[7];
-	i[2][0] = i3[8]; i[2][1] = i3[9]; i[2][2] = i3[10]; i[2][3] = i3[11];
-	i[3][0] = i3[12]; i[3][1] = i3[13]; i[3][2] = i3[14]; i[3][3] = i3[15];
+	std::memcpy(i, i3, sizeof(i3));
 	return *this;
 }
 bool mat4::operator==(const mat4& in) const
 {
-	if (this->i[0][0] != in.i[0][0]) return false;
-	if (this->i[0][1] != in.i[0][1]) return false;
-	if (this->i[0][2] != in.i[0][2]) return false;
-	if (this->i[0][3] != in.i[0][3]) return false;
-
-	if (this->i[1][0] != in.i[1][0]) return false;
-	if (this->i[1][1] != in.i[1][1]) return false;
-	if (this->i[1][2] != in.i[1][2]) return false;
-	if (this->i[1][3] != in.i[1][3]) return false;
-
-	if (this->i[2][0] != in.i[2][0]) return false;
-	if (this->i[2][1] != in.i[2][1]) return false;
-	if (this->i[2][2] != in.i[2][2]) return false;
-	if (this->i[2][3] != in.i[2][3]) return false;
-
-	if (this->i[3][0] != in.i[3][0]) return false;
-	if (this->i[3][1] != in.i[3][1]) return false;
-	if (this->i[3][2] != in.i[3][2]) return false;
-	if (this->i[3][3] != in.i[3][3]) return false;
-	return true;
+	return !std::memcmp(this->i, in.i, sizeof(in.i));
 }
 bool mat4::operator!=(const mat4& in) const
 {
-	if (this->i[0][0] != in.i[0][0]) return true;
-	if (this->i[0][1] != in.i[0][1]) return true;
-	if (this->i[0][2] != in.i[0][2]) return true;
-	if (this->i[0][3] != in.i[0][3]) return true;
-
-	if (this->i[1][0] != in.i[1][0]) return true;
-	if (this->i[1][1] != in.i[1][1]) return true;
-	if (this->i[1][2] != in.i[1][2]) return true;
-	if (this->i[1][3] != in.i[1][3]) return true;
-
-	if (this->i[2][0] != in.i[2][0]) return true;
-	if (this->i[2][1] != in.i[2][1]) return true;
-	if (this->i[2][2] != in.i[2][2]) return true;
-	if (this->i[2][3] != in.i[2][3]) return true;
-
-	if (this->i[3][0] != in.i[3][0]) return true;
-	if (this->i[3][1] != in.i[3][1]) return true;
-	if (this->i[3][2] != in.i[3][2]) return true;
-	if (this->i[3][3] != in.i[3][3]) return true;
-	return false;
+	return !(*this == in);
 }
 mat4 HIGHOMEGA::MATH::mat4::Inv() const
 {
@@ -786,10 +688,8 @@ mat4 HIGHOMEGA::MATH::mat4::DirectionTransform() const
 }
 void mat4::Ident()
 {
-	i[0][0] = 1; i[0][1] = 0; i[0][2] = 0; i[0][3] = 0;
-	i[1][0] = 0; i[1][1] = 1; i[1][2] = 0; i[1][3] = 0;
-	i[2][0] = 0; i[2][1] = 0; i[2][2] = 1; i[2][3] = 0;
-	i[3][0] = 0; i[3][1] = 0; i[3][2] = 0; i[3][3] = 1;
+	std::memset(i, 0, sizeof(i));
+	i[0][0] = i[1][1] = i[2][2] = i[3][3] = 1.0f;
 }
 
 bool HIGHOMEGA::MATH::WithinAABB(const vec3 & p1, const vec3 & p2, float eps)
@@ -1048,20 +948,6 @@ vec3 HIGHOMEGA::MATH::Spin(const vec3& axis, const vec3& vec, float angle)
 	float new_pt_y = sinf(angle)*pt_x;
 
 	return ((new_pt_x)*X) + ((new_pt_y)*Y) + bring_down;
-}
-
-float HIGHOMEGA::MATH::sign(float in)
-{
-	if (in > 0.0) return 1.0;
-	if (in == 0.0) return 0.0;
-	return -1.0;
-}
-
-float HIGHOMEGA::MATH::signEpsilon(float in)
-{
-	if (in > 0.00001f) return 1.0f;
-	else if (in < -0.00001f) return -1.0f;
-	else return 0.0f;
 }
 
 void HIGHOMEGA::MATH::ShiftLeft(unsigned int & num1, unsigned int & num2, unsigned int & num3, unsigned int & num4, int amount)
