@@ -413,15 +413,7 @@ bool HIGHOMEGA::GEOM::PushOutSphere(vec3 t[3], vec3 s[3], vec3 n, vec3 *c, float
 	return false;
 }
 
-bool HIGHOMEGA::GEOM::PointInTri(vec3 & p, vec3 & p2, vec3 & p3, vec3 & s1, vec3 & s2, vec3 & s3)
-{
-	vec3 p_p2 = p - p2;
-	vec3 p_p3 = p - p3;
-
-	return (s1*p_p2 < 0.0f && s2*p_p2 < 0.0f && s3*p_p3 < 0.0f);
-}
-
-bool HIGHOMEGA::GEOM::LineSegTri(vec3 & l1, vec3 & l2, vec3 & p1, vec3 & p2, vec3 & p3, vec3 & n, vec3 & s1, vec3 & s2, vec3 & s3, float & k)
+bool HIGHOMEGA::GEOM::LineSegTri(const vec3& l1, const vec3& l2, const vec3& p1, const vec3& p2, const vec3 & p3, const vec3& n, const vec3& s1, const vec3& s2, const vec3& s3, float & k)
 {
 	vec3 m = l2 - l1;
 	float mdotn = m * n;
@@ -431,11 +423,14 @@ bool HIGHOMEGA::GEOM::LineSegTri(vec3 & l1, vec3 & l2, vec3 & p1, vec3 & p2, vec
 	if (k < 0.0f || k > 1.0f) return false;
 	vec3 p = l1 + k * m;
 
-	return PointInTri(p, p2, p3, s1, s2, s3);
+	vec3 p_p2 = p - p2;
+	vec3 p_p3 = p - p3;
+
+	return (s1 * p_p2 < 0.0f && s2 * p_p2 < 0.0f && s3 * p_p3 < 0.0f);
 }
 
 // Slab test
-bool HIGHOMEGA::GEOM::SlabTest(vec3& l1, vec3& invm, vec3& bmin, vec3& bmax)
+bool HIGHOMEGA::GEOM::SlabTest(const vec3& l1, const vec3& invm, const vec3& bmin, const vec3& bmax)
 {
 	vec3 bmin_l1 = bmin - l1;
 	vec3 bmax_l1 = bmax - l1;
@@ -451,7 +446,7 @@ bool HIGHOMEGA::GEOM::SlabTest(vec3& l1, vec3& invm, vec3& bmin, vec3& bmax)
 }
 
 // Moller-Trumbore
-bool HIGHOMEGA::GEOM::LineSegTri(vec3 & orig, vec3 & dir, vec3 & p1, vec3 & p2, vec3 & p3, float & k)
+bool HIGHOMEGA::GEOM::LineSegTri(const vec3& orig, const vec3& dir, const vec3& p1, const vec3& p2, const vec3& p3, float& k)
 {
 	vec3 e1, e2;
 	vec3 P, Q, T;
@@ -797,18 +792,24 @@ void HIGHOMEGA::GEOM::MakeOrientedBox(vec3 start, vec3 fwd, vec3 up, vec3 side, 
 
 void HIGHOMEGA::GEOM::MakeCylinder(vec3 cent, vec3 norm, float rad, float height, std::vector<TriUV>& cullGeom)
 {
-	std::vector<vec3> allOnPlaneNorms;
-	vec3 X = cross(norm, norm + vec3(0.1f)).normalized();
-	float angleChunk = HIGHOMEGA_PI * 0.4f;
-	float angleVar = HIGHOMEGA_PI * 0.16666667f;
-
+	vec3 X = cross(norm, norm + vec3 (0.1f)).normalized();
+	if (X == vec3(0.0f)) X = cross(norm, norm + vec3(0.1f, 0.2f, 0.3f)).normalized();
+	std::array<float, 5> angleArray;
+	float toSpinAngle = 0.0f;
 	for (int i = 0; i != 5; i++)
 	{
-		float spinAmt = (rand() % 1000 - 500) * 0.002f * angleVar;
-		X = Spin(norm, X, spinAmt);
-		allOnPlaneNorms.push_back(X);
+		angleArray[i] = (float)(100 + (threadSafeMersenneTwister64Bit() % 300));
+		toSpinAngle += angleArray[i];
+	}
+	toSpinAngle = ((HIGHOMEGA_PI * 2.0f) / toSpinAngle);
+	for (int i = 0; i != 5; i++)
+		angleArray[i] *= toSpinAngle;
 
-		X = Spin(norm, X, angleChunk);
+	std::array<vec3, 5> allOnPlaneNorms;
+	for (int i = 0; i != 5; i++)
+	{
+		allOnPlaneNorms[i] = X;
+		X = Spin(norm, X, angleArray[i]);
 	}
 
 	vec3 Y = cross(norm, X);
@@ -979,9 +980,9 @@ bool HIGHOMEGA::GEOM::SplitTri(TriUV & t1, TriUV & t2, std::vector<TriUV>& split
 	float t20Dist = t2.eArr[0] * t1.normVec + D1;
 	float t21Dist = t2.eArr[1] * t1.normVec + D1;
 	float t22Dist = t2.eArr[2] * t1.normVec + D1;
-	float t20Sign = signEpsilon(t20Dist);
-	float t21Sign = signEpsilon(t21Dist);
-	float t22Sign = signEpsilon(t22Dist);
+	float t20Sign = signEpsilon<0.0001f>(t20Dist);
+	float t21Sign = signEpsilon<0.0001f>(t21Dist);
+	float t22Sign = signEpsilon<0.0001f>(t22Dist);
 	if (!(t20Sign == -1.0f && t21Sign == 1.0f && t22Sign == 1.0f) &&
 		!(t20Sign == 1.0f && t21Sign == -1.0f && t22Sign == 1.0f) &&
 		!(t20Sign == 1.0f && t21Sign == 1.0f && t22Sign == -1.0f) &&
@@ -994,9 +995,9 @@ bool HIGHOMEGA::GEOM::SplitTri(TriUV & t1, TriUV & t2, std::vector<TriUV>& split
 	float t10Dist = t1.eArr[0] * t2.normVec + D2;
 	float t11Dist = t1.eArr[1] * t2.normVec + D2;
 	float t12Dist = t1.eArr[2] * t2.normVec + D2;
-	float t10Sign = signEpsilon(t10Dist);
-	float t11Sign = signEpsilon(t11Dist);
-	float t12Sign = signEpsilon(t12Dist);
+	float t10Sign = signEpsilon<0.0001f>(t10Dist);
+	float t11Sign = signEpsilon<0.0001f>(t11Dist);
+	float t12Sign = signEpsilon<0.0001f>(t12Dist);
 	if (!(t10Sign == -1.0f && t11Sign == 1.0f && t12Sign == 1.0f) &&
 		!(t10Sign == 1.0f && t11Sign == -1.0f && t12Sign == 1.0f) &&
 		!(t10Sign == 1.0f && t11Sign == 1.0f && t12Sign == -1.0f) &&
@@ -1226,9 +1227,9 @@ bool HIGHOMEGA::GEOM::InsideTest(vec3 pt, std::vector<TriUV>& allTris, std::vect
 
 	for (unsigned int i = 0; i != allTris.size(); i++)
 		if (LineSegTri(pt1, pt4, allTris[i].eArr[0], allTris[i].eArr[1], allTris[i].eArr[2], allTris[i].normVec, sideNorms[i * 3], sideNorms[i * 3 + 1], sideNorms[i * 3 + 2], tmpK)) countHits3++;
+	if (!(countHits3 % 2 == 0)) insideEval++;
 
-	if (insideEval == 1) return false;
-	return true;
+	return (insideEval >= 2);
 }
 
 bool HIGHOMEGA::GEOM::Intersect(std::vector<TriUV>& slicer, std::vector<TriUV>& slicee, std::vector<TriUV> & inside, std::vector<TriUV> & outside)
