@@ -116,6 +116,7 @@ namespace HIGHOMEGA
 
 			static std::unordered_map <std::string, MeshModel> cachedMeshesModels;
 			static std::mutex cachedMeshesModelsMutex;
+			bool useComputeQueue = false;
 
 		public:
 			float curTimeElapsed = 0.0f;
@@ -167,6 +168,7 @@ namespace HIGHOMEGA
 			
 			void Combine(std::vector <PlasteredItemsClass> & plasteredClasses, std::vector<GroupedRenderSubmission*>& submissionList, std::function<void(GroupedRenderSubmission*, GraphicsModelInstance*)> inpPerSubmissionCall);
 			unsigned long long Populate(Mesh & inpMesh, std::vector<GroupedRenderSubmission*> &&submissionList, std::function<void(GroupedRenderSubmission*, GraphicsModelInstance*)> inpPerSubmissionCall, minMaxReductionClass & inpMinMaxReducer);
+			PlasteredItemsClass& UseComputeQueue();
 			void Update(float elapseTime);
 			void UpdateSDFs(bool forceRefresh = false);
 			void Remove(unsigned long long curId);
@@ -186,6 +188,7 @@ namespace HIGHOMEGA
 			ShaderResourceSet* transformCollectionShader = nullptr;
 
 			bool rerecordSubmission = false;
+			bool useComputeQueue = false;
 
 			static std::unordered_map <std::string, MeshModel> cachedMeshesModels;
 			static std::mutex cachedMeshesModelsMutex;
@@ -300,6 +303,7 @@ namespace HIGHOMEGA
 			unsigned long long AddBulletEmitter(const vec3& bulletPos, const vec3& bulletDir, minMaxReductionClass& inpMinMaxReducer, GroupedSDFBVHSubmission* sdfBvhSubmission, GroupedTraceSubmission* rtSubmission, HIGHOMEGA::FIZ_X::MATERIAL hitMat, bool cacheForRecycling = false);
 			void Remove(unsigned long long curId);
 			void Combine(std::vector <ParticleSystemClass> & particleClasses, std::vector<GroupedRenderSubmission*>& submissionList, std::function<void(GroupedRenderSubmission*, GraphicsModelInstance*)> inpPerSubmissionCall);
+			ParticleSystemClass& UseComputeQueue();
 			void Update(float elapseTime, minMaxReductionClass& inpMinMaxReducer, GroupedSDFBVHSubmission* sdfBvhSubmission, GroupedTraceSubmission* rtSubmission);
 			void UpdateSDFs(bool onlySceneInteracting = false, bool forceRefresh = false);
 			void ClearContent();

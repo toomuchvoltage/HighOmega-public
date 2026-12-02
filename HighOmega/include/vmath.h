@@ -26,6 +26,7 @@
 #include <smmintrin.h>
 #include <immintrin.h>
 #include <math.h>
+#include <cstring>
 
 // NOTE: This file contains SSE4/SIMD optimized code, read at your own risk
 
@@ -91,7 +92,7 @@ namespace HIGHOMEGA
 			vec3 operator-() const;
 			float length() const;
 			vec3 normalized() const;
-			vec3& pointwiseMul(vec3 & rhs);
+			vec3& pointwiseMul(const vec3 & rhs);
 			vec3 inv() const;
 			vec3& round();
 			bool operator== (const vec3& rhs) const;
@@ -222,9 +223,20 @@ namespace HIGHOMEGA
 
 		vec3 Spin(const vec3& axis, const vec3& vec, float angle);
 
-		float sign(float in);
+		inline float sign(float in)
+		{
+			if (in > 0.0) return 1.0;
+			if (in == 0.0) return 0.0;
+			return -1.0;
+		}
 
-		float signEpsilon(float in);
+		template<float E>
+		inline float signEpsilon(float in)
+		{
+			if (in > E) return 1.0f;
+			else if (in < -E) return -1.0f;
+			else return 0.0f;
+		}
 
 		void ShiftLeft(unsigned int & num1, unsigned int & num2, unsigned int & num3, unsigned int & num4, int amount);
 

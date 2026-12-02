@@ -456,7 +456,7 @@ namespace HIGHOMEGA
 			void RemoveDispatch(InstanceClass & ptrToInstance, const std::string & inpName);
 			ComputeSubmission& EnableSafeResubmit();
 			ComputeSubmission& MakeAsync();
-			ComputeSubmission& UseComputeQueue();
+			ComputeSubmission& SetUseComputeQueue(bool inUseComputeQueue);
 			void Submit();
 			~ComputeSubmission();
 		};
@@ -1207,7 +1207,6 @@ namespace HIGHOMEGA
 				struct
 				{
 					float invDims[2];
-					float blurDirection;
 					float invCoCDist;
 					float screenMidPos[4];
 					float toScreenMidPosAlpha[4];
