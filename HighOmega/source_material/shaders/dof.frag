@@ -30,7 +30,6 @@ layout (scalar, binding = 1) buffer DofPropsUBO
 {
 	float invDimsX;
 	float invDimsY;
-	float blurDirection;
 	float invCoCDist;
 	vec4 screenMidPos;
 	vec4 toScreenMidPosAlpha;
@@ -45,9 +44,11 @@ layout (location = 1) in vec3 inPos;
 
 layout (location = 0) out vec4 diffOutput;
 
+layout (constant_id = 0) const int blurDirection = 0;
+
 void applyFinalPost ()
 {
-	if (dofProps.blurDirection == 1.0)
+	if (blurDirection == 1)
 	{
 		diffOutput *= dofProps.toScreenMidPosAlpha.a;
 	}
@@ -72,7 +73,7 @@ void main()
 	}
 
 	vec2 UVDir = vec2 (0.0);
-	if (dofProps.blurDirection == 0.0)
+	if (blurDirection == 0)
 		UVDir = vec2 (dofProps.invDimsX, 0.0);
 	else
 		UVDir = vec2 (0.0, dofProps.invDimsY);

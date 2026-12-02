@@ -23,6 +23,8 @@
 #pragma once
 
 #include "vmath.h"
+#include "util.h"
+#include <array>
 #include <vector>
 
 using namespace HIGHOMEGA::MATH;
@@ -49,10 +51,9 @@ namespace HIGHOMEGA
 		bool LineInsideOrHittingSphere(vec3 e1, vec3 e2, vec3 cent, float rad, vec3 *out1, vec3 *out2);
 		bool LineHittingSphereOnce(vec3 e1, vec3 e2, vec3 cent, float rad, vec3 *out);
 		bool PushOutSphere(vec3 t[3], vec3 s[3], vec3 n, vec3 *c, float r);
-		bool PointInTri(vec3 & p, vec3 & p1, vec3 & p2, vec3 & s1, vec3 & s2, vec3 & s3);
-		bool LineSegTri(vec3 & l1, vec3 & l2, vec3 & p1, vec3 & p2, vec3 & p3, vec3 & n, vec3 & s1, vec3 & s2, vec3 & s3, float & k);
-		bool SlabTest(vec3& l1, vec3& invm, vec3& bmin, vec3& bmax);
-		bool LineSegTri(vec3 & orig, vec3 & dir, vec3 & p1, vec3 & p2, vec3 & p3, float & k);
+		bool LineSegTri(const vec3& l1, const vec3& l2, const vec3& p1, const vec3& p2, const vec3& p3, const vec3& n, const vec3& s1, const vec3& s2, const vec3& s3, float& k);
+		bool SlabTest(const vec3& l1, const vec3& invm, const vec3& bmin, const vec3& bmax);
+		bool LineSegTri(const vec3& orig, const vec3& dir, const vec3& p1, const vec3& p2, const vec3& p3, float& k);
 		void BarycentricCoords(vec3& p, vec3& a, vec3& b, vec3& c, float *u, float *v, float *w);
 		struct TessTriangle
 		{

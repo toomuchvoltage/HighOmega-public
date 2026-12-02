@@ -448,9 +448,9 @@ unsigned long long HIGHOMEGA::WORLD::PlasteredItemsClass::Populate(Mesh & inpMes
 			curCollection.integrateParams.InstanceCountAmplitudePhaseCurTime[2] = curCollection.wavePhase;
 			curCollection.integrateParams.InstanceCountAmplitudePhaseCurTime[3] = 0.0f;
 
-			curCollection.transformInstancesSource = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO, Instance, transformSourceMats.data(), meshCount * (unsigned int)sizeof(transformSourceData));
-			curCollection.transformInstances = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO, Instance, transformMats.data(), meshCount * (unsigned int)sizeof(transformData));
-			curCollection.integrateParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO, Instance, &curCollection.integrateParams, (unsigned int)sizeof(curCollection.integrateParams));
+			curCollection.transformInstancesSource = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO, Instance, transformSourceMats.data(), meshCount * (unsigned int)sizeof(transformSourceData));
+			curCollection.transformInstances = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO, Instance, transformMats.data(), meshCount * (unsigned int)sizeof(transformData));
+			curCollection.integrateParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO, Instance, &curCollection.integrateParams, (unsigned int)sizeof(curCollection.integrateParams));
 
 			std::unordered_map <MeshMaterial, std::list<GeometryClass>, MeshMaterialHash> & collectionMaterialGeomMap = curCollection.collectionModel->MaterialGeomMap;
 			std::unordered_map <MeshMaterial, std::list<GeometryClass>, MeshMaterialHash> & sourceMaterialGeomMap = retMeshModel->model->MaterialGeomMap;
@@ -476,7 +476,7 @@ unsigned long long HIGHOMEGA::WORLD::PlasteredItemsClass::Populate(Mesh & inpMes
 				inpMinMaxReducer.RequestMinMax(curCollection.destGeom[k]);
 			}
 
-			curCollection.transformParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO, Instance, transformParams.data(), (unsigned int)(transformParams.size() * sizeof(transformParamsStruct)));
+			curCollection.transformParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO, Instance, transformParams.data(), (unsigned int)(transformParams.size() * sizeof(transformParamsStruct)));
 
 			rerecordSubmission = true;
 
@@ -500,6 +500,12 @@ unsigned int HIGHOMEGA::WORLD::PlasteredItemsClass::WorkGroupTransformY()
 unsigned int HIGHOMEGA::WORLD::PlasteredItemsClass::WorkGroupIntegrateX()
 {
 	return 32;
+}
+
+HIGHOMEGA::WORLD::PlasteredItemsClass& HIGHOMEGA::WORLD::PlasteredItemsClass::UseComputeQueue()
+{
+	useComputeQueue = true;
+	return *this;
 }
 
 void HIGHOMEGA::WORLD::PlasteredItemsClass::Update(float elapseTime)
@@ -569,8 +575,8 @@ void HIGHOMEGA::WORLD::PlasteredItemsClass::Update(float elapseTime)
 
 	if (integrateSubmission)
 	{
-		(*integrateSubmission).EnableSafeResubmit().UseComputeQueue().MakeAsync().Submit();
-		(*transformCollectionSubmission).EnableSafeResubmit().UseComputeQueue().MakeAsync().Submit();
+		(*integrateSubmission).EnableSafeResubmit().SetUseComputeQueue(useComputeQueue).MakeAsync().Submit();
+		(*transformCollectionSubmission).EnableSafeResubmit().SetUseComputeQueue(useComputeQueue).MakeAsync().Submit();
 	}
 
 	for (std::pair<const unsigned long long, std::vector<plasterCollection>> & curCollectionPair : allCollections)
@@ -3062,7 +3068,7 @@ void HIGHOMEGA::WORLD::AnimatedMeshesClass::Process(float elapseTime)
 
 		if (maxVerts > 0)
 		{
-			animateParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO, Instance, animateParams.data(), (unsigned int)(animateParams.size() * sizeof(animateParamsStruct)));
+			animateParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO, Instance, animateParams.data(), (unsigned int)(animateParams.size() * sizeof(animateParamsStruct)));
 			animateShader = new ShaderResourceSet;
 			animateSubmission = new ComputeSubmission;
 			giantVertBufferSharedMutex.lock_shared();
@@ -3078,7 +3084,7 @@ void HIGHOMEGA::WORLD::AnimatedMeshesClass::Process(float elapseTime)
 	}
 
 	if (animateSubmission)
-		(*animateSubmission).EnableSafeResubmit().UseComputeQueue().MakeAsync().Submit();
+		(*animateSubmission).EnableSafeResubmit().SetUseComputeQueue(true).MakeAsync().Submit();
 }
 
 void HIGHOMEGA::WORLD::AnimatedMeshesClass::SetAnimationState(unsigned long long animationId, int useRefAnim, float animationPos, mat4& inpTransMat)
@@ -3355,8 +3361,8 @@ void HIGHOMEGA::WORLD::ParticleSystemClass::AddEmitter(ParticleEmitter& inpEmitt
 
 	inpEmitter.Populate();
 
-	inpEmitter.particlesBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO, Instance, inpEmitter.particles.data(), (unsigned int)(inpEmitter.particles.size() * sizeof(ParticleItem)));
-	inpEmitter.integrateParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO, Instance, &inpEmitter.integrateParams, (unsigned int)sizeof(inpEmitter.integrateParams));
+	inpEmitter.particlesBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO, Instance, inpEmitter.particles.data(), (unsigned int)(inpEmitter.particles.size() * sizeof(ParticleItem)));
+	inpEmitter.integrateParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO, Instance, &inpEmitter.integrateParams, (unsigned int)sizeof(inpEmitter.integrateParams));
 
 	std::unordered_map <MeshMaterial, std::list<GeometryClass>, MeshMaterialHash>& collectionMaterialGeomMap = inpEmitter.collectionModel->MaterialGeomMap;
 	std::unordered_map <MeshMaterial, std::list<GeometryClass>, MeshMaterialHash>& sourceMaterialGeomMap = retMeshModel->model->MaterialGeomMap;
@@ -3382,7 +3388,7 @@ void HIGHOMEGA::WORLD::ParticleSystemClass::AddEmitter(ParticleEmitter& inpEmitt
 		if (!inpEmitter.forceMinMax) inpMinMaxReducer.RequestMinMax(inpEmitter.destGeom[i]);
 	}
 
-	inpEmitter.transformParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO, Instance, transformParams.data(), (unsigned int)(transformParams.size() * sizeof(transformParamsStruct)));
+	inpEmitter.transformParamsBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO, Instance, transformParams.data(), (unsigned int)(transformParams.size() * sizeof(transformParamsStruct)));
 
 	rerecordSubmission = true;
 
@@ -3666,6 +3672,12 @@ void HIGHOMEGA::WORLD::ParticleSystemClass::Combine(std::vector<ParticleSystemCl
 	rerecordSubmission = true;
 }
 
+HIGHOMEGA::WORLD::ParticleSystemClass& HIGHOMEGA::WORLD::ParticleSystemClass::UseComputeQueue()
+{
+	useComputeQueue = true;
+	return *this;
+}
+
 void HIGHOMEGA::WORLD::ParticleSystemClass::Update(float elapseTime, minMaxReductionClass& inpMinMaxReducer, GroupedSDFBVHSubmission* sdfBvhSubmission, GroupedTraceSubmission* rtSubmission)
 {
 	if (sdfBvhSubmission || rtSubmission)
@@ -3813,9 +3825,9 @@ void HIGHOMEGA::WORLD::ParticleSystemClass::Update(float elapseTime, minMaxReduc
 		rerecordSubmission = false;
 	}
 
-	if (integrateSubmission) (*integrateSubmission).EnableSafeResubmit().UseComputeQueue().MakeAsync().Submit();
-	if (integrateAgainstSceneSubmission) (*integrateAgainstSceneSubmission).EnableSafeResubmit().UseComputeQueue().MakeAsync().Submit();
-	if (transformCollectionSubmission) (*transformCollectionSubmission).EnableSafeResubmit().UseComputeQueue().MakeAsync().Submit();
+	if (integrateSubmission) (*integrateSubmission).EnableSafeResubmit().SetUseComputeQueue(useComputeQueue).MakeAsync().Submit();
+	if (integrateAgainstSceneSubmission) (*integrateAgainstSceneSubmission).EnableSafeResubmit().SetUseComputeQueue(useComputeQueue).MakeAsync().Submit();
+	if (transformCollectionSubmission) (*transformCollectionSubmission).EnableSafeResubmit().SetUseComputeQueue(useComputeQueue).MakeAsync().Submit();
 
 	if (sdfBvhSubmission && !RTInstance::Enabled())
 	{

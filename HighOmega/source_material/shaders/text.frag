@@ -39,7 +39,6 @@ layout (scalar, binding = 1) buffer DofPropsUBO
 {
 	float invDimsX;
 	float invDimsY;
-	float blurDirection;
 	float invCoCDist;
 	vec4 screenMidPos;
 	vec4 toScreenMidPosAlpha;

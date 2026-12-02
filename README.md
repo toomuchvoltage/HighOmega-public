@@ -38,7 +38,7 @@
 
 The prerequisites are:
 
-* VulkanSDK `1.4.313.2` or higher.
+* VulkanSDK `1.4.357.0` or higher.
 * Visual Studio Community 2022.
 
 Simply open `HighOmega.sln`, compile and enjoy the demo. Minimum supported video card for the engine is an nVidia GeForce 1050Ti.
@@ -52,7 +52,7 @@ Simply open `HighOmega.sln`, compile and enjoy the demo. Minimum supported video
 ![SauRay(TM) gif](marketing/github_testmap.gif)
 
 The primary platform for creating content for this engine is Blender.
-Install `Blender 4.0` (or higher) and the `3MDconvert.py` plugin found in `HighOmega/source_material/exporter`.
+Install `Blender 5.3` (or higher) and the `3MDconvert.py` plugin found in `HighOmega/source_material/exporter`.
 Since nearly all meta-data parsed by the engine are on `Object custom properties`, installing the `Copy Attributes Menu` addon is also recommended.
 Setting `pipelineSetupReturn.newMapBelong = "source_material/dev_test_maps/test_zones/"` in `main.cpp` will take you to the engine test map used for testing various features.
 Opening `HighOmega/source_material/dev_test_maps/test_zones/test_zones.blend` will show you how this environment is made. It must be exported with the `Terrain export` flag checked on the export dialog.
@@ -66,6 +66,11 @@ The shaders are located in `HighOmega/source_material/shaders`. If you wish to m
 * Re-run `spirv-compiler.bat`.
 * Followed by re-running `spirv-optimizer.bat` in `HighOmega/shaders/`. This both optimizes the shaders as well as regenerates `encodedshaders.h` which is embedded in the binary and used by the engine.
 * Finally, recompile the solution once more. It will only recompile `gl.cpp` in all likelihood and relink.
+
+# Note for Radeon users
+
+Adrenalin drivers have been broken since `26.9.2` due to a regression filed [here](https://github.com/GPUOpen-Drivers/AMD-Gfx-Drivers/issues/118).
+If you intend to use the engine, run the demo or play C.L.A.S.H downgrade your driver to `26.8.1` until this issue is fixed in a future driver release (hopefully).
 
 # License
 

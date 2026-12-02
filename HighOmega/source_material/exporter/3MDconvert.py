@@ -26,7 +26,7 @@ bl_info = {
     "name": "3MD Converter",
     "author": "Baktash Abdollah-Shamshir-saz",
     "version": (3, 0),
-    "blender": (4, 1, 0),
+    "blender": (5, 3, 0),
     "location": "File > Export",
     "description": "Export to 3MD",
     "warning": "",
@@ -613,10 +613,14 @@ def write_obj (fh):
 			targetOutputMesh.write_dataline ((cur_obj.type,cur_obj.name))
 			keyframes = []
 			for action in bpy.data.actions:
-				for fcu in action.fcurves:
-					for keyframe in fcu.keyframe_points:
-						if keyframe.co.x not in keyframes:
-							keyframes.append (keyframe.co.x)
+				for layer in action.layers:
+					for strip in layer.strips:
+						if hasattr(strip, "channelbags"):
+							for channelbag in strip.channelbags:
+								for fcu in channelbag.fcurves:
+									for keyframe in fcu.keyframe_points:
+										if keyframe.co.x not in keyframes:
+											keyframes.append (keyframe.co.x)
 			list.sort (keyframes)
 			if len (keyframes) < 2 or keyframes[0] != 0:
 				raise Exception("You need at least 2 keyframes with the first one being zero") 

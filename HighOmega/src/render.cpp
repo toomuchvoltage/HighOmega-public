@@ -912,9 +912,7 @@ void HIGHOMEGA::RENDER::GraphicsModel::UpdateSDFs(std::vector<GraphicsModel *>& 
 				srsSet.back()->AddResource(RESOURCE_SAMPLER, COMPUTE, 0, 4, matGeomPair.first.rghRef ? matGeomPair.first.rghRef->elem : matGeomPair.first.diffRef->elem);
 				srsSet.back()->AddResource(RESOURCE_SAMPLER, COMPUTE, 0, 5, matGeomPair.first.spcRef ? matGeomPair.first.spcRef->elem : matGeomPair.first.diffRef->elem);
 				srsSet.back()->Create("shaders/voxelize.comp.spv", "main");
-				std::stringstream ptrStream;
-				ptrStream << &curGeom;
-				csSet[0]->MakeDispatch(Instance, std::string("voxelize_") + ptrStream.str(), *srsSet.back(), (unsigned int)ceil((double)triCount / (double)(VoxelizeWorkGroupX() * TrianglePerThreadCount())), 1, 1);
+				csSet[0]->MakeDispatch(Instance, std::string("voxelize_") + std::format("{}", (void *)&curGeom), *srsSet.back(), (unsigned int)ceil((double)triCount / (double)(VoxelizeWorkGroupX() * TrianglePerThreadCount())), 1, 1);
 			}
 		}
 	}
@@ -1164,7 +1162,7 @@ void HIGHOMEGA::RENDER::GraphicsModel::Model(HIGHOMEGA::MESH::Mesh & inpMesh, st
 			armatures[curPolyGroup.name].anim.GetPose(0u, armatures[curPolyGroup.name].referencePoseInv);
 			armatures[curPolyGroup.name].referencePoseInv.Inv();
 			armatures[curPolyGroup.name].anim.GetPose(0u, armatures[curPolyGroup.name].currentPose);
-			if (!justKeyFrames) armatures[curPolyGroup.name].currentAndPrevPoseBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO | USAGE_SRC | USAGE_DST, Instance, nullptr, (unsigned int)sizeof(float) * 16 * (unsigned int)armatures[curPolyGroup.name].currentPose.pose.size() * 2); // * 2, cause it previous frame's pose will follow right after
+			if (!justKeyFrames) armatures[curPolyGroup.name].currentAndPrevPoseBuf = new BufferClass(MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO | USAGE_SRC | USAGE_DST, Instance, nullptr, (unsigned int)sizeof(float) * 16 * (unsigned int)armatures[curPolyGroup.name].currentPose.pose.size() * 2); // * 2, cause it previous frame's pose will follow right after
 			continue;
 		}
 		if (justKeyFrames) continue;
@@ -3462,9 +3460,9 @@ ComputeSubmission& HIGHOMEGA::RENDER::ComputeSubmission::MakeAsync()
 	return *this;
 }
 
-ComputeSubmission& HIGHOMEGA::RENDER::ComputeSubmission::UseComputeQueue()
+ComputeSubmission& HIGHOMEGA::RENDER::ComputeSubmission::SetUseComputeQueue(bool inUseComputeQueue)
 {
-	useComputeQueue = true;
+	useComputeQueue = inUseComputeQueue;
 	return *this;
 }
 
@@ -5924,6 +5922,9 @@ void HIGHOMEGA::RENDER::PASSES::DoFClass::Create(TriClass & PostProcessTri, Gath
 	midScrTextShader.SetStageSpecializationData(FRAGMENT, { "TextMode_MidScreen", {
 		{0u, 1},
 	} });
+	dofVShader.SetStageSpecializationData(FRAGMENT, { "BlurDirection", {
+		{0u, 1}
+	} });
 	dofVSubmission.SetDefaultPipelineFlags(defPipelineFlags);
 	dofVSubmission.SetShader("default", dofVShader);
 	dofVSubmission.SetShader("text", textShader);
@@ -5945,17 +5946,13 @@ void HIGHOMEGA::RENDER::PASSES::DoFClass::Render(float inpAlpha)
 		topScreenTextInst->modelRef->ChangeGeom(topScreenGroupId, textIdxVerts);
 	}*/
 
-	dofParams.blurDirection = 0.0f;
 	dofParams.invCoCDist = 1.0f / 10000000.0f;
 	dofParams.invDims[0] = 1.0f / (float)(ScreenSize.width);
 	dofParams.invDims[1] = 1.0f / (float)(ScreenSize.height);
+	dofParams.toScreenMidPosAlpha[3] = inpAlpha;
 	dofParamsBuf.UploadSubData(0, &dofParams, sizeof(dofParams));
 
 	dofHSubmission.MakeAsync().Render();
-
-	dofParams.blurDirection = 1.0f;
-	dofParams.toScreenMidPosAlpha[3] = inpAlpha;
-	dofParamsBuf.UploadSubData(0, &dofParams, sizeof(dofParams));
 
 	if (!HIGHOMEGA::EVENTS::windowMinimized) dofVSubmission.MakeAsync().Render();
 

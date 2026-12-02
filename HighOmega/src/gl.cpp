@@ -1422,34 +1422,34 @@ std::string HIGHOMEGA::GL::InstanceClass::GetDeviceLostInfo()
 
 	VkDeviceFaultInfoEXT faultInfo = {};
 	faultInfo.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT;
-	faultInfo.pAddressInfos = (VkDeviceFaultAddressInfoEXT*) (new unsigned char[sizeof(VkDeviceFaultAddressInfoEXT) * faultCounts.addressInfoCount]);
-	faultInfo.pVendorInfos = (VkDeviceFaultVendorInfoEXT*) (new unsigned char[sizeof(VkDeviceFaultVendorInfoEXT) * faultCounts.vendorInfoCount]);
-	faultInfo.pVendorBinaryData = new unsigned char[faultCounts.vendorBinarySize];
+	if (faultCounts.addressInfoCount) faultInfo.pAddressInfos = (VkDeviceFaultAddressInfoEXT*) (new unsigned char[sizeof(VkDeviceFaultAddressInfoEXT) * faultCounts.addressInfoCount]);
+	if (faultCounts.vendorInfoCount) faultInfo.pVendorInfos = (VkDeviceFaultVendorInfoEXT*) (new unsigned char[sizeof(VkDeviceFaultVendorInfoEXT) * faultCounts.vendorInfoCount]);
+	if (faultCounts.vendorBinarySize) faultInfo.pVendorBinaryData = new unsigned char[faultCounts.vendorBinarySize];
 	fpGetDeviceFaultInfoEXT(device, &faultCounts, &faultInfo);
 
 	std::string output = std::string(faultInfo.description) + std::string("\n");
-	output += "addresses: \n";
+	output += "Faults: \n";
 	for (unsigned int i = 0; i != faultCounts.addressInfoCount; i++)
 	{
 		output += std::to_string(i) + "=>";
-		output += " type: " + std::to_string((unsigned int)faultInfo.pAddressInfos[i].addressType);
-		output += " address: " + std::to_string((unsigned long long)faultInfo.pAddressInfos[i].reportedAddress);
-		output += " precision: " + std::to_string((unsigned long long)faultInfo.pAddressInfos[i].addressPrecision);
+		output += " Access type: " + std::to_string((unsigned int)faultInfo.pAddressInfos[i].addressType);
+		output += " Address: " + std::format("{}", faultInfo.pAddressInfos[i].reportedAddress);
+		output += " Precision: " + std::to_string((unsigned long long)faultInfo.pAddressInfos[i].addressPrecision);
 		output += "\n";
 	}
-	output += "vendor info: \n";
+	output += "Vendor info: \n";
 	for (unsigned int i = 0; i != faultCounts.vendorInfoCount; i++)
 	{
 		output += std::to_string(i) + "=>";
-		output += " vendor description: " + std::string(faultInfo.pVendorInfos[i].description);
-		output += " fault code: " + std::to_string((unsigned long long)faultInfo.pVendorInfos[i].vendorFaultCode);
-		output += " fault data: " + std::to_string((unsigned long long)faultInfo.pVendorInfos[i].vendorFaultData);
+		output += " Vendor description: " + std::string(faultInfo.pVendorInfos[i].description);
+		output += " Fault code: " + std::to_string((unsigned long long)faultInfo.pVendorInfos[i].vendorFaultCode);
+		output += " Fault data: " + std::to_string((unsigned long long)faultInfo.pVendorInfos[i].vendorFaultData);
 		output += "\n";
 	}
 
-	delete[] faultInfo.pAddressInfos;
-	delete[] faultInfo.pVendorInfos;
-	delete[] faultInfo.pVendorBinaryData;
+	if (faultInfo.pAddressInfos) delete[] faultInfo.pAddressInfos;
+	if (faultInfo.pVendorInfos) delete[] faultInfo.pVendorInfos;
+	if (faultInfo.pVendorBinaryData) delete[] faultInfo.pVendorBinaryData;
 
 	return output;
 }
@@ -2757,7 +2757,7 @@ void GeometryClass::Geometry(InstanceClass &inpInstance, std::vector<unsigned ch
 	{
 		if (vertAnimInfo->size() != getVertexCount(inpIndexVertexData)) FATAL_ERROR("Mismatch between animation and vertex data size");
 		vertAnimInfoBufSize = (unsigned int)vertAnimInfo->size() * sizeof(VertexAnimationInfo);
-		vertAnimInfoBuf.Buffer (MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_EXCLUSIVE, USAGE_SSBO, inpInstance, (void *)vertAnimInfo->data(), vertAnimInfoBufSize);
+		vertAnimInfoBuf.Buffer (MEMORY_HOST_VISIBLE, GRAPHICS_QUEUE, QUEUE_CONCURRENT, USAGE_SSBO, inpInstance, (void *)vertAnimInfo->data(), vertAnimInfoBufSize);
 		if (inpArmatureId) armatureId = *inpArmatureId;
 	}
 
