@@ -844,7 +844,8 @@ void InstanceClass::Make(bool validationLayer, WindowClass &inpWindow, bool requ
 														 VK_KHR_8BIT_STORAGE_EXTENSION_NAME,
 														 VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME,
 														 VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME,
-														 VK_EXT_DEVICE_FAULT_EXTENSION_NAME };
+														 VK_EXT_DEVICE_FAULT_EXTENSION_NAME,
+														 VK_EXT_IMAGE_ROBUSTNESS_EXTENSION_NAME };
 
 	VkPhysicalDeviceFeatures deviceFeatures = {};
 	deviceFeatures.samplerAnisotropy = VK_TRUE;
@@ -933,9 +934,14 @@ void InstanceClass::Make(bool validationLayer, WindowClass &inpWindow, bool requ
 	faultFeatures.pNext = &timelineFeatures;
 	faultFeatures.deviceFault = VK_TRUE;
 
+	VkPhysicalDeviceImageRobustnessFeaturesEXT imageRobustness = {};
+	imageRobustness.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES;
+	imageRobustness.pNext = &faultFeatures;
+	imageRobustness.robustImageAccess = VK_TRUE;
+
 	VkDeviceCreateInfo deviceCreateInfo = {};
 	deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-	deviceCreateInfo.pNext = &faultFeatures;
+	deviceCreateInfo.pNext = &imageRobustness;
 	deviceCreateInfo.queueCreateInfoCount = 3;
 	deviceCreateInfo.pQueueCreateInfos = queueCreateInfo;
 	deviceCreateInfo.pEnabledFeatures = &deviceFeatures;
@@ -958,7 +964,8 @@ void InstanceClass::Make(bool validationLayer, WindowClass &inpWindow, bool requ
 									VK_KHR_8BIT_STORAGE_EXTENSION_NAME,
 									VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME,
 									VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME,
-									VK_EXT_DEVICE_FAULT_EXTENSION_NAME };
+									VK_EXT_DEVICE_FAULT_EXTENSION_NAME,
+									VK_EXT_IMAGE_ROBUSTNESS_EXTENSION_NAME };
 
 		VkPhysicalDevice8BitStorageFeaturesKHR VkPhysicalDevice8BitStorageFeatures = {};
 		VkPhysicalDevice8BitStorageFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES;
@@ -1003,9 +1010,14 @@ void InstanceClass::Make(bool validationLayer, WindowClass &inpWindow, bool requ
 		faultFeatures.pNext = &timelineFeatures;
 		faultFeatures.deviceFault = VK_TRUE;
 
+		VkPhysicalDeviceImageRobustnessFeaturesEXT imageRobustness = {};
+		imageRobustness.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES;
+		imageRobustness.pNext = &faultFeatures;
+		imageRobustness.robustImageAccess = VK_TRUE;
+
 		deviceCreateInfo.enabledExtensionCount = (uint32_t)enabledDeviceExtensions.size();
 		deviceCreateInfo.ppEnabledExtensionNames = enabledDeviceExtensions.data();
-		deviceCreateInfo.pNext = &faultFeatures;
+		deviceCreateInfo.pNext = &imageRobustness;
 		result = vkCreateDevice(physicalDevice, &deviceCreateInfo, nullptr, &device);
 		if (result != VK_SUCCESS)
 		{
