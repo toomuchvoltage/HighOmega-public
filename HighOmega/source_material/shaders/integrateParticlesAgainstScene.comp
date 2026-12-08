@@ -28,6 +28,7 @@
 #extension GL_EXT_shader_16bit_storage : require
 #extension GL_EXT_shader_8bit_storage : require
 #extension GL_EXT_scalar_block_layout : require
+#extension GL_KHR_shader_subgroup_ballot : require
 
 #define HIGHOMEGA_ZONE_VOXELIZE_COARSENESS 1.0
 
@@ -168,6 +169,36 @@ layout (set = 2, binding = 2) buffer CWBVHInternalNodeSSBO
 
 layout (set = 3, binding = 0, rgba8) uniform readonly image3D grids[];
 
+ivec3 imageSizeGridScalarized(uint gridId)
+{
+    ivec3 retVal;
+    for (;;)
+    {
+        uint index = subgroupBroadcastFirst(gridId);
+        if (index == gridId)
+        {
+            retVal = imageSize(grids[index]);
+            break;
+        }
+    }
+    return retVal;
+}
+
+vec4 imageLoadGridScalarized(uint gridId, ivec3 sampleLoc)
+{
+    vec4 retVal;
+    for (;;)
+    {
+        uint index = subgroupBroadcastFirst(gridId);
+        if (index == gridId)
+        {
+            retVal = imageLoad(grids[index], sampleLoc);
+            break;
+        }
+    }
+    return retVal;
+}
+
 bool rayBoxIntersectTime (vec3 l1,vec3 invm,vec3 bmin,vec3 bmax, out float tMin, out float tMax)
 {
 	vec3 bmin_l1 = (bmin - l1)*invm;
@@ -247,8 +278,8 @@ bool TraceGridNonEmissive(vec3 p1, inout vec3 p2, inout vec3 voxCent, vec3 boxMi
 		vec3 travelDiff = sam - pmin;
 		while (dot(travelDiff, travelDiff) < plenSq)
 		{
-			ivec3 sampleLoc = ivec3 (clamp ((sam - boxMin) / aabbLen, vec3(0.0), vec3(0.999999)) * vec3(imageSize(grids[nonuniformEXT (gridId)]).xyz));
-			vec4 imgFetch = imageLoad (grids[nonuniformEXT (gridId)], sampleLoc);
+			ivec3 sampleLoc = ivec3 (clamp ((sam - boxMin) / aabbLen, vec3(0.0), vec3(0.999999)) * vec3(imageSizeGridScalarized(gridId)));
+			vec4 imgFetch = imageLoadGridScalarized(gridId, sampleLoc);
 			if ( imgFetch.a == 0.0 && (uint (imgFetch.b * 255.0) & 0x7F) == 0 ) // Avoid self intersecting emissive particles (i.e. against their own originating AABBs). Non-emissive particles should not have SDF leaves.
 			{
 				p2 = sam;

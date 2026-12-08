@@ -27,6 +27,7 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_control_flow_attributes : enable
 #extension GL_EXT_scalar_block_layout : require
+#extension GL_KHR_shader_subgroup_ballot : require
 
 #define M_PI 3.1415926535
 #define HIGHOMEGA_ZONE_VOXELIZE_COARSENESS 1.0
@@ -194,6 +195,65 @@ mat4 DirectionTransform(mat4 transform)
 	return retVal;
 }
 
+ivec3 imageSizeGridScalarized(uint gridId)
+{
+	ivec3 retVal;
+	for (;;)
+	{
+		uint index = subgroupBroadcastFirst(gridId);
+		if (index == gridId)
+		{
+			retVal = imageSize(grids[index]);
+			break;
+		}
+	}
+	return retVal;
+}
+
+vec4 imageLoadGridScalarized(uint gridId, ivec3 sampleLoc)
+{
+	vec4 retVal;
+	for (;;)
+	{
+		uint index = subgroupBroadcastFirst(gridId);
+		if (index == gridId)
+		{
+			retVal = imageLoad(grids[index], sampleLoc);
+			break;
+		}
+	}
+	return retVal;
+}
+
+vec4 imageLoadRadiosityMapScalarized(uint gridId, ivec3 sampleLoc)
+{
+	vec4 retVal;
+	for (;;)
+	{
+		uint index = subgroupBroadcastFirst(gridId);
+		if (index == gridId)
+		{
+			retVal = imageLoad(radiosityMap[index], sampleLoc);
+			break;
+		}
+	}
+	return retVal;
+}
+
+void imageStoreRadiosityMapScalarized(uint gridId, ivec3 sampleLoc, vec4 inputSample)
+{
+	vec4 retVal;
+	for (;;)
+	{
+		uint index = subgroupBroadcastFirst(gridId);
+		if (index == gridId)
+		{
+			imageStore(radiosityMap[index], sampleLoc, inputSample);
+			break;
+		}
+	}
+}
+
 bool TraceGrid(vec3 p1, inout vec3 p2, inout vec3 voxCent, vec3 boxMin, vec3 boxMax, uint gridId, inout vec4 packedMat, inout vec3 outNorm)
 {
 	vec3 m = p2 - p1;
@@ -236,8 +296,8 @@ bool TraceGrid(vec3 p1, inout vec3 p2, inout vec3 voxCent, vec3 boxMin, vec3 box
 		vec3 travelDiff = sam - pmin;
 		while (dot(travelDiff, travelDiff) < plenSq)
 		{
-			ivec3 sampleLoc = ivec3 (clamp ((sam - boxMin) / aabbLen, vec3(0.0), vec3(0.999999)) * vec3(imageSize(grids[nonuniformEXT (gridId)]).xyz));
-			vec4 imgFetch = imageLoad (grids[nonuniformEXT (gridId)], sampleLoc);
+			ivec3 sampleLoc = ivec3 (clamp ((sam - boxMin) / aabbLen, vec3(0.0), vec3(0.999999)) * vec3(imageSizeGridScalarized(gridId)));
+			vec4 imgFetch = imageLoadGridScalarized(gridId, sampleLoc);
 			if ( imgFetch.a == 0.0 )
 			{
 				p2 = sam;
@@ -462,24 +522,24 @@ void addDiffuseRadiance (vec3 irrad, vec3 pos, vec3 dir)
 	vec3 xIrrad = dir.x * irrad;
 	vec3 yIrrad = dir.y * irrad;
 	vec3 zIrrad = dir.z * irrad;
-	vec4 lightPX = imageLoad (radiosityMap[nonuniformEXT (cascadeLevel + 0)], uvwLoc.xyz);
-	vec4 lightNX = imageLoad (radiosityMap[nonuniformEXT (cascadeLevel + 1)], uvwLoc.xyz);
-	vec4 lightPY = imageLoad (radiosityMap[nonuniformEXT (cascadeLevel + 2)], uvwLoc.xyz);
-	vec4 lightNY = imageLoad (radiosityMap[nonuniformEXT (cascadeLevel + 3)], uvwLoc.xyz);
-	vec4 lightPZ = imageLoad (radiosityMap[nonuniformEXT (cascadeLevel + 4)], uvwLoc.xyz);
-	vec4 lightNZ = imageLoad (radiosityMap[nonuniformEXT (cascadeLevel + 5)], uvwLoc.xyz);
+	vec4 lightPX = imageLoadRadiosityMapScalarized (cascadeLevel + 0, uvwLoc.xyz);
+	vec4 lightNX = imageLoadRadiosityMapScalarized (cascadeLevel + 1, uvwLoc.xyz);
+	vec4 lightPY = imageLoadRadiosityMapScalarized (cascadeLevel + 2, uvwLoc.xyz);
+	vec4 lightNY = imageLoadRadiosityMapScalarized (cascadeLevel + 3, uvwLoc.xyz);
+	vec4 lightPZ = imageLoadRadiosityMapScalarized (cascadeLevel + 4, uvwLoc.xyz);
+	vec4 lightNZ = imageLoadRadiosityMapScalarized (cascadeLevel + 5, uvwLoc.xyz);
 	if ( dir.x > 0.0 ) lightPX += vec4 (xIrrad, 0.5) * influence.factor;
 	if ( dir.x < 0.0 ) lightNX += vec4 (-xIrrad, 0.5) * influence.factor;
 	if ( dir.y > 0.0 ) lightPY += vec4 (yIrrad, 0.5) * influence.factor;
 	if ( dir.y < 0.0 ) lightNY += vec4 (-yIrrad, 0.5) * influence.factor;
 	if ( dir.z > 0.0 ) lightPZ += vec4 (zIrrad, 0.5) * influence.factor;
 	if ( dir.z < 0.0 ) lightNZ += vec4 (-zIrrad, 0.5) * influence.factor;
-	imageStore (radiosityMap[nonuniformEXT (cascadeLevel + 0)], uvwLoc.xyz, lightPX);
-	imageStore (radiosityMap[nonuniformEXT (cascadeLevel + 1)], uvwLoc.xyz, lightNX);
-	imageStore (radiosityMap[nonuniformEXT (cascadeLevel + 2)], uvwLoc.xyz, lightPY);
-	imageStore (radiosityMap[nonuniformEXT (cascadeLevel + 3)], uvwLoc.xyz, lightNY);
-	imageStore (radiosityMap[nonuniformEXT (cascadeLevel + 4)], uvwLoc.xyz, lightPZ);
-	imageStore (radiosityMap[nonuniformEXT (cascadeLevel + 5)], uvwLoc.xyz, lightNZ);
+	imageStoreRadiosityMapScalarized (cascadeLevel + 0, uvwLoc.xyz, lightPX);
+	imageStoreRadiosityMapScalarized (cascadeLevel + 1, uvwLoc.xyz, lightNX);
+	imageStoreRadiosityMapScalarized (cascadeLevel + 2, uvwLoc.xyz, lightPY);
+	imageStoreRadiosityMapScalarized (cascadeLevel + 3, uvwLoc.xyz, lightNY);
+	imageStoreRadiosityMapScalarized (cascadeLevel + 4, uvwLoc.xyz, lightPZ);
+	imageStoreRadiosityMapScalarized (cascadeLevel + 5, uvwLoc.xyz, lightNZ);
 }
 
 vec3 getSkyValue (vec3 dirToSample)
