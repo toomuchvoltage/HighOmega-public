@@ -219,13 +219,15 @@ namespace HIGHOMEGA
 			friend class GraphicsModel;
 			friend class GraphicsModelInstance;
 		protected:
-			std::vector<GeometryClass*> allChangedGeom;
+			static thread_local std::unordered_set<GeometryClass*> allChangedGeom;
+			static thread_local std::vector<GraphicsModelInstance*> allGraphicsModelInstances;
 			std::unordered_map<unsigned long long, GraphicsModelInstance *> allSubmittedItems;
 			static void CompileInstanceProperties(InstanceProperties & outProp, const MeshMaterial & inpMaterial, HIGHOMEGA_TEXTURE_OFFSET textureOffsets[6], unsigned int transformOffset, unsigned int prevTransformOffset, GeometryClass& geom);
 			void AddNotifySubmission(GraphicsModel& inpModel, std::function<bool(const MeshMaterial& curMat)> inpFilterFunction);
 			void AddNotifySubmission(GeometryClass* geomPiece);
 			void RemoveNotifySubmission(GraphicsModel& inpModel, std::function<bool(const MeshMaterial& curMat)> inpFilterFunction);
 			void RemoveNotifySubmission(GeometryClass* geomPiece);
+			void ProcessAllChangedGeom();
 			virtual void Remove(GeometryClass* geomPiece) = 0;
 			virtual void Add(GraphicsModelInstance& inModelInst, const MeshMaterial& inMaterial, unsigned int geomInstId, GeometryClass* geomPiece) = 0;
 
@@ -348,6 +350,7 @@ namespace HIGHOMEGA
 		public:
 			static void ExtractGeom(std::vector<unsigned char>& indexVertexData, std::vector<TriUV>& outTriList);
 			ImageClass *sdf = nullptr;
+			bool couldUseSDF = false;
 			std::unordered_map <MeshMaterial, std::list<GeometryClass>, MeshMaterialHash> MaterialGeomMap;
 			std::unordered_map <std::string, AnimationAndSnapshot> armatures;
 
@@ -428,14 +431,10 @@ namespace HIGHOMEGA
 				DescriptorSets *DS = nullptr;
 				std::vector<ShaderResource> cachedSwapchainDependentResources;
 				unsigned int groupX, groupY, groupZ;
-				std::unordered_set<SemaphoreClass*> waitOn;
-				std::unordered_set<SemaphoreClass*> waitOnOld;
-				std::unordered_set<SemaphoreClass*> signal;
+				DependencySet deps;
 			};
 			std::unordered_map <std::string, SingleDispatch> dispatches;
-			std::unordered_set<SemaphoreClass*> waitOn;
-			std::unordered_set<SemaphoreClass*> waitOnOld;
-			std::unordered_set<SemaphoreClass*> signal;
+			DependencySet deps;
 
 			unsigned int resourcesRequested;
 			bool initComputelet = false;

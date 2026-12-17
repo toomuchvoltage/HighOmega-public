@@ -282,6 +282,24 @@ namespace HIGHOMEGA
 			}
 			~SemaphoreClass();
 		};
+		class Dependency
+		{
+			friend class CommandBuffer;
+			friend class RasterletClass;
+		protected:
+			SemaphoreClass semaphore;
+			unsigned long long lastUsedInFrame = 0ull;
+		};
+		class DependencySet
+		{
+		public:
+			std::unordered_set<Dependency*> wait;
+			std::unordered_set<Dependency*> waitOld;
+			std::unordered_set<Dependency*> signal;
+			std::unordered_set<Dependency*> all;
+
+			void Clear();
+		};
 		class CommandBuffer
 		{
 			friend class KHR_RT::RTScene;
@@ -300,9 +318,7 @@ namespace HIGHOMEGA
 			VkCommandBuffer cmdBuffer;
 			SemaphoreClass ownSemaphore;
 			bool haveSetupCmdBuffer = false;
-			std::unordered_set<SemaphoreClass*> waitOn;
-			std::unordered_set<SemaphoreClass*> waitOnOld;
-			std::unordered_set<SemaphoreClass*> signal;
+			DependencySet deps;
 			bool cpuSync = true;
 			bool safeResubmit = false;
 
@@ -314,9 +330,10 @@ namespace HIGHOMEGA
 			~CommandBuffer();
 			void BeginCommandBuffer(InstanceClass & instanceRef, QUEUE_TYPE inQueueType = QUEUE_TYPE::GRAPHICS_QUEUE);
 			void EndCommandBuffer();
-			void WaitOnSemaphores(const std::unordered_set<SemaphoreClass*>& inWaitOn);
-			void WaitOnOldSemaphores(const std::unordered_set<SemaphoreClass*>& inWaitOnOld);
-			void SignalSemaphores(const std::unordered_set<SemaphoreClass*>& inSignal);
+			void WaitOn(const std::unordered_set<Dependency*>& inWaitOn);
+			void WaitOnOld(const std::unordered_set<Dependency*>& inWaitOnOld);
+			void Signal(const std::unordered_set<Dependency*>& inSignal);
+			void AllDeps(const std::unordered_set<Dependency*>& inAllDeps);
 			void NoCPUSync();
 			void DoCPUSync();
 			void EnableSafeResubmit();
@@ -378,7 +395,7 @@ namespace HIGHOMEGA
 				return (rhs.offset == offset && rhs.len == len);
 			}
 		};
-		class BufferClass
+		class BufferClass : public Dependency
 		{
 			friend class RasterletClass;
 			friend class GeometryClass;
@@ -387,7 +404,6 @@ namespace HIGHOMEGA
 			friend class KHR_RT::RTAccelStruct;
 		private:
 			InstanceClass *instanceRef;
-			SemaphoreClass semaphore;
 
 			std::vector<std::tuple<int, unsigned long long, MEMORY_MANAGER::SubAlloc>> subAllocs;
 			CommandBuffer downloadCmdBuf, updateCmdBuf, copyFromStagingCmdBuf, copyCmdBuf, clearCmdBuf;
@@ -440,10 +456,9 @@ namespace HIGHOMEGA
 		extern thread_local BufferClass imageStagingBuffer;
 		namespace KHR_RT
 		{
-			class RTAccelStruct
+			class RTAccelStruct : public Dependency
 			{
 			protected:
-				SemaphoreClass semaphore;
 				struct blasBuildParams
 				{
 					std::vector<VkAccelerationStructureBuildGeometryInfoKHR> blasBuildInfos;
@@ -513,7 +528,7 @@ namespace HIGHOMEGA
 			void Create(InstanceClass& ptrToInstance);
 			void Destroy();
 		};
-		class ImageClass : public CStyleWrapper
+		class ImageClass : public CStyleWrapper, public Dependency
 		{
 			friend class RasterletClass;
 			friend class FramebufferClass;
@@ -562,7 +577,6 @@ namespace HIGHOMEGA
 			InstanceClass *cachedInstance;
 			bool instanceEverSet;
 
-			SemaphoreClass semaphore;
 			ktxVulkanTexture ktxVulkanTexture;
 			VkSampler sampler;
 			std::vector <VkImageView> layerView;
@@ -914,12 +928,13 @@ namespace HIGHOMEGA
 			ShaderResource(SHADER_RESOURCE_TYPE inpType, PIPELINE_STAGE inpVisibility, unsigned int inpSetId, std::vector <ShaderResource> & inpVariableCountResource, SHADER_RESOURCE_USAGE inUsage = USAGE_CONSUMER);
 			ShaderResource(SHADER_RESOURCE_TYPE inpType, PIPELINE_STAGE inpVisibility, unsigned int inpSetId, unsigned int inpBindId, std::vector <ShaderResource> & inpVariableCountResource, SHADER_RESOURCE_USAGE inUsage = USAGE_CONSUMER);
 			unsigned int ResourceCount();
-			std::unordered_set<SemaphoreClass*> GetAsDependencies();
-			bool IsProduced();
-			bool IsSimultaneouslyProduced();
+			std::unordered_set<Dependency*> GetAsDependencies(bool reportNonDeps = false) const;
+			bool IsProduced() const;
+			bool IsSimultaneouslyProduced() const;
 			bool IsSwapchainDependent();
 			unsigned long long GetHash();
 		};
+		void ConstructDependencySet(DependencySet& deps, const std::vector<ShaderResource>& inResourceSet);
 		struct ShaderSpecilization
 		{
 			struct Constant
@@ -1243,15 +1258,13 @@ namespace HIGHOMEGA
 			class RTTracelet
 			{
 			private:
+				RTPipelineStateClass PSO;
+				DescriptorSetLayout DSL;
+				DescriptorSets DS;
 				CommandBuffer traceCmdBuf;
-				std::unordered_set<SemaphoreClass*> waitSems;
-				std::unordered_set<SemaphoreClass*> waitOldSems;
-				std::unordered_set<SemaphoreClass*> signalSems;
+				DependencySet deps;
 				unsigned long long swapchainId = 0ull;
 				bool doCPUSync = true;
-				DescriptorSetLayout DSL;
-				RTPipelineStateClass PSO;
-				DescriptorSets DS;
 				InstanceClass *ptrToInstance = nullptr;
 				bool recordedPSO = false;
 				bool recordedCmdBuf = false;
@@ -1341,9 +1354,7 @@ namespace HIGHOMEGA
 		class RasterletClass
 		{
 		public:
-			std::unordered_set<SemaphoreClass*> waitSems;
-			std::unordered_set<SemaphoreClass*> waitOldSems;
-			std::unordered_set<SemaphoreClass*> signalSems;
+			DependencySet deps;
 			bool doCPUSync = true;
 			struct IndirectBoundaries
 			{
@@ -1376,6 +1387,7 @@ namespace HIGHOMEGA
 		private:
 
 			std::vector<CommandBuffer> drawCmdBuf;
+			CommandBuffer* lastSubmittedCmdBuf = nullptr;
 			InstanceClass *ptrToInstance = nullptr;
 			FramebufferClass *ptrToFrameBuffer = nullptr;
 
@@ -1393,6 +1405,7 @@ namespace HIGHOMEGA
 			unsigned int IndirectDrawCounterSize();
 			void ResetRasterlet();
 			void PrepareSubmission(std::vector <PSO_DSL_DS_GeomInstPairing> & PSO_DSL_DS_GeomInstPairings, DynamicPipelineFlags &inpDynamicFlags, FramebufferClass & frameBuffer, FramebufferClass* frameBufferMainPass);
+			void WaitForCompletion();
 			void Draw(bool prepass = false);
 		};
 		class ComputeletClass
@@ -1410,14 +1423,16 @@ namespace HIGHOMEGA
 			}
 			void Start(ComputePipelineStateClass & PSO, QUEUE_TYPE inQueueType);
 			void Dispatch(ComputePipelineStateClass & PSO, DescriptorSets & DS, int groupX, int groupY, int groupZ);
-			void WaitOnSemaphores(const std::unordered_set<SemaphoreClass*>& inWaitOn);
-			void WaitOnOldSemaphores(const std::unordered_set<SemaphoreClass*>& inWaitOnOld);
-			void SignalSemaphores(const std::unordered_set<SemaphoreClass*>& inSignal);
+			void WaitOn(const std::unordered_set<Dependency*>& inWaitOn);
+			void WaitOnOld(const std::unordered_set<Dependency*>& inWaitOnOld);
+			void Signal(const std::unordered_set<Dependency*>& inSignal);
+			void AllDeps(const std::unordered_set<Dependency*>& inAllDeps);
 			void EnableSafeResubmit();
 			void NoCPUSync();
 			void DoCPUSync();
 			void End();
 			void Submit();
+			void WaitForCompletion();
 		};
 		struct RasterVertex
 		{
