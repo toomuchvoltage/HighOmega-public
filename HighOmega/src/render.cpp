@@ -1693,8 +1693,7 @@ void HIGHOMEGA::RENDER::GraphicsModel::getModelMinMax(vec3& outMin, vec3& outMax
 
 void HIGHOMEGA::RENDER::GroupedTraceSubmission::ChangeSignal(GeometryClass* changedGeom)
 {
-	allChangedGeom.push_back(changedGeom);
-
+	allChangedGeom.insert(changedGeom);
 	rtScene.MarkSceneDirty();
 }
 
@@ -1729,15 +1728,7 @@ HIGHOMEGA::RENDER::GroupedTraceSubmission::~GroupedTraceSubmission()
 
 unsigned long long HIGHOMEGA::RENDER::GroupedTraceSubmission::SceneID()
 {
-	for (GeometryClass* curChangedGeom: allChangedGeom)
-		for (std::pair<const unsigned long long, GraphicsModelInstance*>& curSubmittedItem : allSubmittedItems)
-			for (GraphicsModelInstance::MatGeomInstance& curMatGeomInst : curSubmittedItem.second->matGeomInstances)
-				if (curMatGeomInst.geom == curChangedGeom)
-				{
-					unsigned int newIdxVertOffset = curChangedGeom->getDataOffsetInGiantVertexBuffer();
-					SceneData->instancePropertiesBuffer->UploadSubData(curMatGeomInst.geomPropsId * sizeof(InstanceProperties) + HIGHOMEGA_INSTANCEPROPERTIES_TRIANGLEOFFSET_OFFSET, &newIdxVertOffset, sizeof(unsigned int));
-				}
-	allChangedGeom.clear();
+	ProcessAllChangedGeom();
 
 	if (cachedArrangementId != SceneData->sceneArrangementId)
 	{
@@ -1832,40 +1823,15 @@ unsigned int HIGHOMEGA::RENDER::GroupedSDFBVHSubmission::CompMortonWorkGroupSize
 
 void HIGHOMEGA::RENDER::GroupedSDFBVHSubmission::ChangeSignal(GeometryClass* changedGeom)
 {
-	allChangedGeom.push_back(changedGeom);
+	allChangedGeom.insert(changedGeom);
+	sceneChanged = true;
 }
 
 unsigned long long HIGHOMEGA::RENDER::GroupedSDFBVHSubmission::SceneID()
 {
 	if (RTInstance::Enabled()) return sceneID;
 
-	if (allChangedGeom.size() > 0)
-	{
-		std::unordered_set<GraphicsModel*> changedModelSet;
-		for (GeometryClass *curGeom : allChangedGeom)
-			for (std::pair<unsigned long long, GraphicsModelInstance*> curItem : allSubmittedItems)
-			{
-				if (std::find(changedModelSet.begin(), changedModelSet.end(), curItem.second->modelRef) != changedModelSet.end()) continue;
-				for (std::pair <const MeshMaterial, std::list<GeometryClass>>& curMatGeomList : curItem.second->modelRef->MaterialGeomMap)
-				{
-					bool modelAdded = false;
-					for (GeometryClass& curGeomFromModel : curMatGeomList.second)
-						if (&curGeomFromModel == curGeom)
-						{
-							changedModelSet.insert(curItem.second->modelRef);
-							modelAdded = true;
-							break;
-						}
-					if (modelAdded) break;
-				}
-			}
-
-		std::vector<GraphicsModel*> changedModels;
-		changedModels.insert(changedModels.end(), changedModelSet.begin(), changedModelSet.end());
-		GraphicsModel::UpdateSDFs(changedModels, true);
-
-		allChangedGeom.clear();
-	}
+	ProcessAllChangedGeom();
 
 	sdfLeaves.clear();
 	allSDFBVHImages.clear();
@@ -2043,6 +2009,8 @@ void HIGHOMEGA::RENDER::GroupedSDFBVHSubmission::Add(GraphicsModelInstance & inp
 
 	AddNotifySubmission(*inpModelInst.modelRef, inpFilterFunction);
 
+	if (inpModelInst.modelRef) inpModelInst.modelRef->couldUseSDF = true;
+
 	sceneChanged = true;
 }
 
@@ -2076,6 +2044,8 @@ HIGHOMEGA::RENDER::GroupedSDFBVHSubmission::~GroupedSDFBVHSubmission()
 		Remove(*(allSubmittedItems.begin()->second));
 }
 
+thread_local std::unordered_set<GeometryClass*> GroupedRenderSubmission::allChangedGeom;
+thread_local std::vector<GraphicsModelInstance*> GroupedRenderSubmission::allGraphicsModelInstances;
 thread_local GroupedRenderSubmission::SceneDataStruct *GroupedRenderSubmission::SceneData = nullptr;
 thread_local unsigned int GroupedRenderSubmission::SceneDataClaims = 0u;
 
@@ -2275,6 +2245,10 @@ HIGHOMEGA::RENDER::GraphicsModelInstance::~GraphicsModelInstance()
 
 	sceneData.redoDescriptors = true;
 	sceneData.UpdateDescriptors();
+
+	std::erase_if (GroupedRenderSubmission::allGraphicsModelInstances, [thisCopy = this](GraphicsModelInstance *curModel) {
+		return curModel == thisCopy;
+	});
 }
 
 void HIGHOMEGA::RENDER::GraphicsModelInstance::Add(const MeshMaterial& inMaterial, GeometryClass& geom)
@@ -2496,6 +2470,8 @@ void HIGHOMEGA::RENDER::GraphicsModelInstance::Create(GraphicsModel& inModel, ma
 	uploadInfo.uploadInstProps.clear();
 	uploadInfo.uploadTransformIds.clear();
 	uploadInfo.uploadTransforms.clear();
+
+	GroupedRenderSubmission::allGraphicsModelInstances.emplace_back(this);
 }
 
 void HIGHOMEGA::RENDER::GraphicsModelInstance::SetMinMax(const vec3& min, const vec3& max)
@@ -2632,6 +2608,31 @@ void HIGHOMEGA::RENDER::GroupedRenderSubmission::RemoveNotifySubmission(Geometry
 	}
 }
 
+void HIGHOMEGA::RENDER::GroupedRenderSubmission::ProcessAllChangedGeom()
+{
+	std::unordered_set<GraphicsModel*> changedModelSet;
+	for (GeometryClass* curChangedGeom : allChangedGeom)
+	{
+		unsigned int newIdxVertOffset = curChangedGeom->getDataOffsetInGiantVertexBuffer();
+		for (GraphicsModelInstance* curInstance : allGraphicsModelInstances)
+			for (GraphicsModelInstance::MatGeomInstance& curMatGeomInst : curInstance->matGeomInstances)
+				if (curMatGeomInst.geom == curChangedGeom)
+				{
+					SceneData->instancePropertiesBuffer->UploadSubData(curMatGeomInst.geomPropsId * sizeof(InstanceProperties) + HIGHOMEGA_INSTANCEPROPERTIES_TRIANGLEOFFSET_OFFSET, &newIdxVertOffset, sizeof(unsigned int));
+					if (!RTInstance::Enabled() && curInstance->modelRef->couldUseSDF && std::find(changedModelSet.begin(), changedModelSet.end(), curInstance->modelRef) == changedModelSet.end()) changedModelSet.insert(curInstance->modelRef);
+				}
+	}
+
+	if (changedModelSet.size())
+	{
+		std::vector<GraphicsModel*> changedModels;
+		changedModels.insert(changedModels.end(), changedModelSet.begin(), changedModelSet.end());
+		GraphicsModel::UpdateSDFs(changedModels, true);
+	}
+
+	allChangedGeom.clear();
+}
+
 void HIGHOMEGA::RENDER::GroupedRasterSubmission::Remove(GeometryClass* geomPiece)
 {
 	RemoveNotifySubmission(geomPiece);
@@ -2735,6 +2736,7 @@ HIGHOMEGA::RENDER::GroupedRasterSubmission::~GroupedRasterSubmission()
 {
 	while (allSubmittedItems.size() > 0)
 		Remove(*(allSubmittedItems.begin()->second));
+	Rasterlet.WaitForCompletion();
 	for (std::pair<const unsigned long long, DescriptorSets*>& curDS : DSCache)
 		delete curDS.second;
 	DSCache.clear();
@@ -2758,7 +2760,7 @@ HIGHOMEGA::RENDER::GroupedRasterSubmission::~GroupedRasterSubmission()
 
 void HIGHOMEGA::RENDER::GroupedRasterSubmission::ChangeSignal(GeometryClass* changedGeom)
 {
-	allChangedGeom.push_back(changedGeom);
+	allChangedGeom.insert(changedGeom);
 	if (recordedCmdBuf) redoSubmissionData = true;
 }
 
@@ -3002,6 +3004,8 @@ void HIGHOMEGA::RENDER::GroupedRasterSubmission::Render()
 {
 	if (frameBuffer == nullptr || shaders.size() == 0) return;
 
+	ProcessAllChangedGeom();
+
 	unsigned long long curSDFBVHId;
 	if (requestsSDFBVH && sourceSDFBVHId != (curSDFBVHId = sourceSDFBVHSubmission->SceneID()))
 	{
@@ -3036,16 +3040,6 @@ void HIGHOMEGA::RENDER::GroupedRasterSubmission::Render()
 
 	if (redoSubmissionData)
 	{
-		for (GeometryClass* curChangedGeom : allChangedGeom)
-			for (std::pair<const unsigned long long, GraphicsModelInstance*>& curSubmittedItem : allSubmittedItems)
-				for (GraphicsModelInstance::MatGeomInstance& curMatGeomInst : curSubmittedItem.second->matGeomInstances)
-					if (curMatGeomInst.geom == curChangedGeom)
-					{
-						unsigned int newIdxVertOffset = curChangedGeom->getDataOffsetInGiantVertexBuffer();
-						SceneData->instancePropertiesBuffer->UploadSubData(curMatGeomInst.geomPropsId * sizeof(InstanceProperties) + HIGHOMEGA_INSTANCEPROPERTIES_TRIANGLEOFFSET_OFFSET, &newIdxVertOffset, sizeof(unsigned int));
-					}
-		allChangedGeom.clear();
-
 		DestroySubmissionData();
 		recordedCmdBuf = false;
 		redoSubmissionData = false;
@@ -3082,9 +3076,7 @@ void HIGHOMEGA::RENDER::GroupedRasterSubmission::Render()
 		std::vector <ShaderResource> shaderResources;
 		shaderResources.reserve(50);
 
-		Rasterlet.waitSems.clear();
-		Rasterlet.waitOldSems.clear();
-		Rasterlet.signalSems.clear();
+		Rasterlet.deps.Clear();
 		for (std::pair <const MeshMaterial, std::vector<GraphicsModelInstance::MatGeomInstance *>> & curMatGeomPairing : entireMatGeomMap)
 		{
 			pFlags = defaultPipelineFlags;
@@ -3137,12 +3129,7 @@ void HIGHOMEGA::RENDER::GroupedRasterSubmission::Render()
 			}
 			shaderResources.insert(shaderResources.end(), shaders[selShaderName]->getAdditionalResources().begin(), shaders[selShaderName]->getAdditionalResources().end());
 			if (!swapchainId && shaders[selShaderName]->areAdditionalResourcesSwapchainDependent()) swapchainId = Instance.getSwapchainId();
-			for (ShaderResource& curRes : shaderResources)
-			{
-				if (curRes.IsSimultaneouslyProduced()) Rasterlet.waitOldSems.merge(curRes.GetAsDependencies());
-				else Rasterlet.waitSems.merge(curRes.GetAsDependencies());
-				if (curRes.IsProduced()) Rasterlet.signalSems.merge(curRes.GetAsDependencies());
-			}
+			ConstructDependencySet(Rasterlet.deps, shaderResources);
 
 			std::string rasterPSOKey = GenerateRasterPSOKey(curMat, pFlags, frameBuffer->getRenderMode());
 
@@ -3168,6 +3155,7 @@ void HIGHOMEGA::RENDER::GroupedRasterSubmission::Render()
 			}
 			else
 			{
+				Rasterlet.WaitForCompletion();
 				DSCache[rasterDSKey]->RewriteDescriptorSets(shaderResources);
 			}
 			DescriptorSets* DSPtr = DSCache[rasterDSKey];
@@ -3378,7 +3366,6 @@ HIGHOMEGA::RENDER::ComputeSubmission::ComputeSubmission()
 
 void HIGHOMEGA::RENDER::ComputeSubmission::MakeDispatch(InstanceClass & ptrToInstance, const std::string & inpName, ShaderResourceSet & inpShader, int inpGroupX, int inpGroupY, int inpGroupZ)
 {
-	ptrToInstance.GPUFlush();
 	if (!initComputelet)
 	{
 		computelet.Computelet(ptrToInstance);
@@ -3402,6 +3389,7 @@ void HIGHOMEGA::RENDER::ComputeSubmission::MakeDispatch(InstanceClass & ptrToIns
 	}
 	else
 	{
+		computelet.WaitForCompletion();
 		dispatches[inpName].DS->RewriteDescriptorSets(inpShader.getAdditionalResources());
 	}
 
@@ -3418,12 +3406,8 @@ void HIGHOMEGA::RENDER::ComputeSubmission::MakeDispatch(InstanceClass & ptrToIns
 
 	unsigned int curResourcesRequested = 0;
 	for (ShaderResource& curRes : inpShader.getAdditionalResources())
-	{
 		curResourcesRequested += curRes.ResourceCount();
-		if (curRes.IsSimultaneouslyProduced()) dispatches[inpName].waitOnOld.merge(curRes.GetAsDependencies());
-		else dispatches[inpName].waitOn.merge(curRes.GetAsDependencies());
-		if (curRes.IsProduced()) dispatches[inpName].signal.merge(curRes.GetAsDependencies());
-	}
+	ConstructDependencySet(dispatches[inpName].deps, inpShader.getAdditionalResources());
 
 	resourcesRequested = curResourcesRequested;
 	dispatches[inpName].groupX = inpGroupX;
@@ -3453,7 +3437,7 @@ void HIGHOMEGA::RENDER::ComputeSubmission::RemoveDispatch(InstanceClass & ptrToI
 {
 	if (dispatches.find(inpName) != dispatches.end())
 	{
-		ptrToInstance.GPUFlush();
+		computelet.WaitForCompletion();
 		delete dispatches[inpName].DS;
 		dispatches.erase(inpName);
 		updateResources = true;
@@ -3484,6 +3468,7 @@ void HIGHOMEGA::RENDER::ComputeSubmission::Submit()
 
 	if (swapchainId && swapchainId != Instance.getSwapchainId())
 	{
+		computelet.WaitForCompletion();
 		for (std::pair <const std::string, SingleDispatch>& curDispatch : dispatches)
 			if (curDispatch.second.cachedSwapchainDependentResources.size())
 				curDispatch.second.DS->RewriteDescriptorSets(curDispatch.second.cachedSwapchainDependentResources);
@@ -3493,25 +3478,25 @@ void HIGHOMEGA::RENDER::ComputeSubmission::Submit()
 
 	if (updateResources)
 	{
-		waitOn.clear();
-		waitOnOld.clear();
-		signal.clear();
+		deps.Clear();
 		computelet.Start(*computePsoDsl->PSO, useComputeQueue ? COMPUTE_QUEUE : GRAPHICS_QUEUE);
 		for (std::pair<const std::string, SingleDispatch>& curDispatch : dispatches)
 		{
 			computelet.Dispatch(*computePsoDsl->PSO, *curDispatch.second.DS, curDispatch.second.groupX, curDispatch.second.groupY, curDispatch.second.groupZ);
-			waitOn.merge(curDispatch.second.waitOn);
-			waitOnOld.merge(curDispatch.second.waitOnOld);
-			signal.merge(curDispatch.second.signal);
+			deps.wait.insert(curDispatch.second.deps.wait.begin(), curDispatch.second.deps.wait.end());
+			deps.waitOld.insert(curDispatch.second.deps.waitOld.begin(), curDispatch.second.deps.waitOld.end());
+			deps.signal.insert(curDispatch.second.deps.signal.begin(), curDispatch.second.deps.signal.end());
+			deps.all.insert(curDispatch.second.deps.all.begin(), curDispatch.second.deps.all.end());
 		}
 		computelet.End();
 
 		updateResources = false;
 	}
 
-	computelet.WaitOnSemaphores(waitOn);
-	computelet.WaitOnOldSemaphores(waitOnOld);
-	computelet.SignalSemaphores(signal);
+	computelet.WaitOn(deps.wait);
+	computelet.WaitOnOld(deps.waitOld);
+	computelet.Signal(deps.signal);
+	computelet.AllDeps(deps.all);
 	if (!cpuSync) computelet.NoCPUSync();
 	if (safeResubmit) computelet.EnableSafeResubmit();
 	computelet.Submit();
@@ -3519,12 +3504,11 @@ void HIGHOMEGA::RENDER::ComputeSubmission::Submit()
 
 HIGHOMEGA::RENDER::ComputeSubmission::~ComputeSubmission()
 {
+	computelet.WaitForCompletion();
 	for (std::pair<const std::string, SingleDispatch> curDispatch : dispatches)
 		delete curDispatch.second.DS;
 	dispatches.clear();
-	waitOn.clear();
-	waitOnOld.clear();
-	signal.clear();
+	deps.Clear();
 
 	updateResources = false;
 	initComputelet = false;

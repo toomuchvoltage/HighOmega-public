@@ -22,7 +22,7 @@
 
 #pragma once
 
-#define HIGHOMEGA_VERSION 3.022061
+#define HIGHOMEGA_VERSION 3.022062
 
 #include <thread>
 #include <unordered_map>
