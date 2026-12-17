@@ -37,6 +37,13 @@ namespace HIGHOMEGA::GL
 	std::unordered_map <int, std::vector<MemChunk>> MemoryMap;
 	std::unordered_map<VkDeviceMemory, InstanceClass::memMapInfo> InstanceClass::allMemMaps;
 	std::mutex mem_manager_mutex;
+	void DependencySet::Clear()
+	{
+		wait.clear();
+		waitOld.clear();
+		signal.clear();
+		all.clear();
+	}
 }
 
 std::unordered_map<std::string, Raster_PSO_DSL> HIGHOMEGA::GL::globalRaster_PSO_DSL_Cache;
@@ -321,7 +328,22 @@ namespace HIGHOMEGA::GL::MEMORY_MANAGER::LIBKTX2
 		uint64_t allocId = threadSafeMersenneTwister64Bit();
 		try
 		{
-			std::vector<std::tuple<int, unsigned long long, SubAlloc>> returnedAlloc = AllocMem(*deviceCached, *allocInfo, *memReq, MEMORY_MAP_TYPE::IMAGE, false); // LibKTX2 *still* has no sparse binding support. Can someone other than me do this please?
+			std::vector<std::tuple<int, unsigned long long, SubAlloc>> returnedAlloc;
+			int tryCount = 0;
+			while (true)
+			{
+				try
+				{
+					returnedAlloc = AllocMem(*deviceCached, *allocInfo, *memReq, MEMORY_MAP_TYPE::IMAGE, false); // LibKTX2 *still* has no sparse binding support. Can someone other than me do this please?
+					break;
+				}
+				catch (...)
+				{
+					tryCount++;
+					if (tryCount > 100) throw;
+					else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				}
+			}
 			{ std::lock_guard <std::mutex> lk(mem_manager_mutex);
 			AllocMemCWrapperDirectory[allocId] = returnedAlloc;
 			AllocMemCWrapperDirectoryMemType[allocId] = allocInfo->memoryTypeIndex;
@@ -1615,30 +1637,30 @@ unsigned int HIGHOMEGA::GL::ShaderResource::ResourceCount()
 	return (unsigned int)arrayedResource.size() > 0 ? (unsigned int)arrayedResource.size() : 1;
 }
 
-std::unordered_set<SemaphoreClass*> HIGHOMEGA::GL::ShaderResource::GetAsDependencies()
+std::unordered_set<Dependency*> HIGHOMEGA::GL::ShaderResource::GetAsDependencies(bool reportNonDeps) const
 {
-	std::unordered_set<SemaphoreClass*> retVal;
-	if (usage == SHADER_RESOURCE_USAGE::USAGE_NOT_A_DEPENDENCY) return retVal;
-	if (imageViewRef && samplerRef) retVal.insert(&imageViewRef->semaphore);
-	else if (!imageViewRef && samplerRef) retVal.insert(&samplerRef->semaphore);
-	else if (uniformRef) retVal.insert(&uniformRef->semaphore);
-	else if (rtSceneRef) retVal.insert(&rtSceneRef->semaphore);
-	for (ShaderResource& curRes : arrayedResource)
+	std::unordered_set<Dependency*> retVal;
+	if (usage == SHADER_RESOURCE_USAGE::USAGE_NOT_A_DEPENDENCY && !reportNonDeps) return retVal;
+	if (imageViewRef && samplerRef) retVal.insert(imageViewRef);
+	else if (!imageViewRef && samplerRef) retVal.insert(samplerRef);
+	else if (uniformRef) retVal.insert(uniformRef);
+	else if (rtSceneRef) retVal.insert(rtSceneRef);
+	for (const ShaderResource& curRes : arrayedResource)
 	{
-		if (curRes.imageViewRef && curRes.samplerRef) retVal.insert(&curRes.imageViewRef->semaphore);
-		else if (!curRes.imageViewRef && curRes.samplerRef) retVal.insert(&curRes.samplerRef->semaphore);
-		else if (curRes.uniformRef) retVal.insert(&curRes.uniformRef->semaphore);
-		else if (curRes.rtSceneRef) retVal.insert(&curRes.rtSceneRef->semaphore);
+		if (curRes.imageViewRef && curRes.samplerRef) retVal.insert(curRes.imageViewRef);
+		else if (!curRes.imageViewRef && curRes.samplerRef) retVal.insert(curRes.samplerRef);
+		else if (curRes.uniformRef) retVal.insert(curRes.uniformRef);
+		else if (curRes.rtSceneRef) retVal.insert(curRes.rtSceneRef);
 	}
 	return retVal;
 }
 
-bool HIGHOMEGA::GL::ShaderResource::IsProduced()
+bool HIGHOMEGA::GL::ShaderResource::IsProduced() const
 {
 	return usage == USAGE_PRODUCER || usage == USAGE_SIMULTANEOUS_PRODUCER;
 }
 
-bool HIGHOMEGA::GL::ShaderResource::IsSimultaneouslyProduced()
+bool HIGHOMEGA::GL::ShaderResource::IsSimultaneouslyProduced() const
 {
 	return usage == USAGE_SIMULTANEOUS_PRODUCER;
 }
@@ -2224,6 +2246,8 @@ void HIGHOMEGA::GL::SemaphoreClass::Semaphore(InstanceClass * inpPtrToInstance, 
 	VkResult result = vkCreateSemaphore(ptrToInstance->device, &semaphoreCreateInfo, nullptr, &semaphore);
 	if (result != VK_SUCCESS) FATAL_ERROR("Could not create semaphore");
 
+	waitValue = 0ull;
+	signalValue = 0ull;
 	haveSemaphore = true;
 }
 
@@ -2292,11 +2316,12 @@ HIGHOMEGA::GL::FenceClass::~FenceClass()
 
 HIGHOMEGA::GL::RasterletClass::RasterletClass()
 {
-	ptrToInstance = nullptr;
+	ptrToInstance = nullptr; lastSubmittedCmdBuf = nullptr;
 }
 
 HIGHOMEGA::GL::RasterletClass::~RasterletClass()
 {
+	ptrToInstance = nullptr; lastSubmittedCmdBuf = nullptr;
 	if (indirectDrawBuffer)
 	{
 		delete indirectDrawBuffer;
@@ -2322,9 +2347,7 @@ unsigned int HIGHOMEGA::GL::RasterletClass::IndirectDrawCounterSize()
 void HIGHOMEGA::GL::RasterletClass::ResetRasterlet()
 {
 	drawCmdBuf.clear();
-	waitSems.clear();
-	waitOldSems.clear();
-	signalSems.clear();
+	deps.Clear();
 }
 
 void RasterletClass::PrepareSubmission(std::vector <PSO_DSL_DS_GeomInstPairing> & PSO_DSL_DS_GeomInstPairings, DynamicPipelineFlags &inpDynamicFlags, FramebufferClass & frameBuffer, FramebufferClass* frameBufferMainPass)
@@ -2335,17 +2358,22 @@ void RasterletClass::PrepareSubmission(std::vector <PSO_DSL_DS_GeomInstPairing> 
 	{
 		for (ImageClass* curAttach : ptrToFrameBuffer->colorAttachments)
 		{
-			if (doesCulling && PSO_DSL_DS_GeomInstPairings.size()) waitSems.insert(&curAttach->semaphore); // Since we produce twice, we have to wait on the last production
-			signalSems.insert(&curAttach->semaphore);
+			if (doesCulling && PSO_DSL_DS_GeomInstPairings.size()) deps.wait.insert(curAttach); // Since we produce twice, we have to wait on the last production
+			deps.signal.insert(curAttach);
+			deps.all.insert(curAttach);
 		}
 		if (ptrToFrameBuffer->GetDepthStencil())
 		{
-			if (doesCulling && PSO_DSL_DS_GeomInstPairings.size()) waitSems.insert(&ptrToFrameBuffer->GetDepthStencil()->semaphore); // Since we produce twice, we have to wait on the last production
-			signalSems.insert(&ptrToFrameBuffer->GetDepthStencil()->semaphore);
+			if (doesCulling && PSO_DSL_DS_GeomInstPairings.size()) deps.wait.insert(ptrToFrameBuffer->GetDepthStencil()); // Since we produce twice, we have to wait on the last production
+			deps.signal.insert(ptrToFrameBuffer->GetDepthStencil());
+			deps.all.insert(ptrToFrameBuffer->GetDepthStencil());
 		}
 	}
 	if (doesCulling && PSO_DSL_DS_GeomInstPairings.size())
-		waitSems.insert(&indirectDrawBuffer->semaphore);
+	{
+		deps.wait.insert(indirectDrawBuffer);
+		deps.all.insert(indirectDrawBuffer);
+	}
 
 	int cmdBufCountMultiplier = 1;
 	if (doesCulling) cmdBufCountMultiplier = 2; // Due to two pass occlusion culling
@@ -2523,6 +2551,11 @@ void HIGHOMEGA::GL::RasterletClass::RecordCommandBuffers(std::vector<PSO_DSL_DS_
 	drawCmdBuf[whichCmdBuf].EndCommandBuffer();
 }
 
+void RasterletClass::WaitForCompletion()
+{
+	if (lastSubmittedCmdBuf) lastSubmittedCmdBuf->WaitForCompletion();
+}
+
 void RasterletClass::Draw(bool prepass)
 {
 	if (!ptrToInstance) return;
@@ -2583,14 +2616,19 @@ void RasterletClass::Draw(bool prepass)
 		else
 			cmdBufferToSubmit = (prepass ? 0 : ((unsigned int)drawCmdBuf.size() - 1)/2) + ptrToFrameBuffer->currentSwapChainBuffer;
 	}
-	CommandBuffer& cmdBufToSubmit = drawCmdBuf[cmdBufferToSubmit];
+	CommandBuffer& cmdBufToSubmit = drawCmdBuf[cmdBufferToSubmit]; lastSubmittedCmdBuf = &cmdBufToSubmit;
 
-	cmdBufToSubmit.WaitOnSemaphores(waitSems);
-	cmdBufToSubmit.WaitOnOldSemaphores(waitOldSems);
+	cmdBufToSubmit.WaitOn(deps.wait);
+	cmdBufToSubmit.WaitOnOld(deps.waitOld);
 
-	std::unordered_set<SemaphoreClass*> signalSemsThisFrame = signalSems;
-	if (ptrToFrameBuffer->mode == ON_SCREEN) signalSemsThisFrame.insert(&ptrToFrameBuffer->colorAttachments[cmdBufferToSubmit]->semaphore);
-	cmdBufToSubmit.SignalSemaphores(signalSemsThisFrame);
+	std::unordered_set<Dependency*> signalThisFrame = deps.signal, allDepsThisFrame = deps.all;
+	if (ptrToFrameBuffer->mode == ON_SCREEN)
+	{
+		signalThisFrame.insert(ptrToFrameBuffer->colorAttachments[cmdBufferToSubmit]);
+		allDepsThisFrame.insert(ptrToFrameBuffer->colorAttachments[cmdBufferToSubmit]);
+	}
+	cmdBufToSubmit.Signal(signalThisFrame);
+	cmdBufToSubmit.AllDeps(allDepsThisFrame);
 
 	if (!doCPUSync) cmdBufToSubmit.NoCPUSync();
 
@@ -2639,19 +2677,24 @@ void HIGHOMEGA::GL::ComputeletClass::Dispatch(ComputePipelineStateClass & PSO, D
 	vkCmdDispatch(cmdBuf.cmdBuffer, groupX, groupY, groupZ);
 }
 
-void HIGHOMEGA::GL::ComputeletClass::WaitOnSemaphores(const std::unordered_set<SemaphoreClass*>& inWaitOn)
+void HIGHOMEGA::GL::ComputeletClass::WaitOn(const std::unordered_set<Dependency*>& inWaitOn)
 {
-	cmdBuf.WaitOnSemaphores(inWaitOn);
+	cmdBuf.WaitOn(inWaitOn);
 }
 
-void HIGHOMEGA::GL::ComputeletClass::WaitOnOldSemaphores(const std::unordered_set<SemaphoreClass*>& inWaitOnOld)
+void HIGHOMEGA::GL::ComputeletClass::WaitOnOld(const std::unordered_set<Dependency*>& inWaitOnOld)
 {
-	cmdBuf.WaitOnOldSemaphores(inWaitOnOld);
+	cmdBuf.WaitOnOld(inWaitOnOld);
 }
 
-void HIGHOMEGA::GL::ComputeletClass::SignalSemaphores(const std::unordered_set<SemaphoreClass*>& inSignal)
+void HIGHOMEGA::GL::ComputeletClass::Signal(const std::unordered_set<Dependency*>& inSignal)
 {
-	cmdBuf.SignalSemaphores(inSignal);
+	cmdBuf.Signal(inSignal);
+}
+
+void HIGHOMEGA::GL::ComputeletClass::AllDeps(const std::unordered_set<Dependency*>& inAllDeps)
+{
+	cmdBuf.AllDeps(inAllDeps);
 }
 
 void HIGHOMEGA::GL::ComputeletClass::EnableSafeResubmit()
@@ -2681,6 +2724,13 @@ void HIGHOMEGA::GL::ComputeletClass::Submit()
 	if (!instanceRef) return;
 
 	cmdBuf.SubmitCommandBuffer();
+}
+
+void HIGHOMEGA::GL::ComputeletClass::WaitForCompletion()
+{
+	if (!instanceRef) return;
+
+	cmdBuf.WaitForCompletion();
 }
 
 GeometryClass::DataLayout::DataLayout()
@@ -2959,12 +3009,14 @@ bool HIGHOMEGA::GL::GeometryClass::getBreakable()
 
 void BufferClass::RemovePast()
 {
-	if (haveBuffer) instanceRef->GPUFlush();
-	semaphore.RemovePast();
-	if (haveSubAlloc) FreeMem (subAllocs, instanceRef->device);
-	if (haveBuffer) vkDestroyBuffer(instanceRef->device, buffer, nullptr);
 	cachedUploadBuffer = cachedDownloadBuffer = VK_NULL_HANDLE;
 
+	if (haveSubAlloc) FreeMem(subAllocs, instanceRef->device);
+	if (haveBuffer)
+	{
+		Instance.GPUFlush();
+		vkDestroyBuffer(instanceRef->device, buffer, nullptr);
+	}
 	if (usingGiantVertBuffer)
 	{
 		giantVertBufferSharedMutex.lock();
@@ -2979,19 +3031,19 @@ void BufferClass::RemovePast()
 			giantVertBufferSharedMutex.unlock();
 
 			giantVertBufferDirectoryMutex.lock();
-			giantVertBufferSubAllocs.erase(std::find_if(giantVertBufferSubAllocs.begin(), giantVertBufferSubAllocs.end(), [&](const HIGHOMEGA::GL::VertBufferOffsetLen& arg) -> bool {
-				return arg.id == insertedEntry.id;
-			}));
+			giantVertBufferSubAllocs.erase(std::find_if(giantVertBufferSubAllocs.begin(), giantVertBufferSubAllocs.end(), [&insertedEntryRef = insertedEntry](const HIGHOMEGA::GL::VertBufferOffsetLen& arg) -> bool {
+				return arg.id == insertedEntryRef.id;
+				}));
 			insertedEntry = {};
 			giantVertBufferDirectoryMutex.unlock();
 		}
 		else
 			giantVertBufferSharedMutex.unlock();
-		usingGiantVertBuffer = false;
 	}
 
 	haveSubAlloc = false;
 	haveBuffer = false;
+	usingGiantVertBuffer = false;
 	clearCmdBufConstructed = false;
 	copyCmdBufferConstructed = false;
 	totalDataSize = 0;
@@ -3059,15 +3111,26 @@ void HIGHOMEGA::GL::BufferClass::Buffer(MEMORY_OPTIONS inpMemOpts, QUEUE_TYPE in
 		memReqs.alignment = (memReqs.alignment * RTInstance::raytracingPipelineProperties.shaderGroupBaseAlignment) / std::gcd(memReqs.alignment, RTInstance::raytracingPipelineProperties.shaderGroupBaseAlignment);
 	getMemoryType(&inpInstance, memReqs.memoryTypeBits, memOpts, &allocInfo.memoryTypeIndex);
 
-	try
+	int tryCount = 0;
+	while (true)
 	{
-		subAllocs = AllocMem(inpInstance.device, allocInfo, memReqs, ((usage & USAGE_DEVICE_ADDRESS) != 0) ? DEV_ADDRESS : BUFFER, inpInstance.SupportsSparseResources() && ((memOpts & MEMORY_HOST_VISIBLE) == 0), inpDataSize == HIGHOMEGA_ONE_GIANT_VERTBUFFER_SIZE);
-		haveSubAlloc = true;
-	}
-	catch (...)
-	{
-		RemovePast();
-		FATAL_ERROR("Could not allocate buffer memory");
+		try
+		{
+			subAllocs = AllocMem(inpInstance.device, allocInfo, memReqs, ((usage & USAGE_DEVICE_ADDRESS) != 0) ? DEV_ADDRESS : BUFFER, inpInstance.SupportsSparseResources() && ((memOpts & MEMORY_HOST_VISIBLE) == 0), inpDataSize == HIGHOMEGA_ONE_GIANT_VERTBUFFER_SIZE);
+			haveSubAlloc = true;
+			break;
+		}
+		catch (...)
+		{
+			tryCount++;
+			if (tryCount > 100)
+			{
+				RemovePast();
+				FATAL_ERROR("Could not allocate buffer memory");
+			}
+			else
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
 	}
 
 	if (inpInstance.SupportsSparseResources() && (memOpts & MEMORY_HOST_VISIBLE) == 0)
@@ -3140,44 +3203,63 @@ HIGHOMEGA::GL::VertBufferOffsetLen HIGHOMEGA::GL::BufferClass::VertexBufferClass
 		giantVertBufferClaims++;
 	giantVertBufferSharedMutex.unlock();
 
-	giantVertBufferDirectoryMutex.lock();
-	std::vector<VertBufferOffsetLen>::iterator it = giantVertBufferSubAllocs.begin();
-	bool foundAHole = false;
-	insertedEntry.len = totalDataSize;
-	insertedEntry.id = threadSafeMersenneTwister64Bit();
-	if (giantVertBufferSubAllocs.size() > 0)
+	int tryCount = 0;
+	while (true)
 	{
-		bool firstSearch = true;
-		VertBufferOffsetLen firstHole;
-		firstHole.offset = 0u;
-		firstHole.len = 0u;
-		while (true)
+		giantVertBufferDirectoryMutex.lock();
+		std::vector<VertBufferOffsetLen>::iterator it = giantVertBufferSubAllocs.begin();
+		bool foundAHole = false;
+		insertedEntry.len = totalDataSize;
+		insertedEntry.id = threadSafeMersenneTwister64Bit();
+		if (giantVertBufferSubAllocs.size() > 0)
 		{
-			VertBufferOffsetLen& curSubAlloc = firstSearch ? firstHole : *it;
-			if (!firstSearch) it++;
-			VertBufferOffsetLen& nextSubAlloc = firstSearch ? *giantVertBufferSubAllocs.begin() : *it;
-			firstSearch = false;
-			unsigned long long offsetAligned = curSubAlloc.offset + curSubAlloc.len;
-			if (offsetAligned + totalDataSize <= nextSubAlloc.offset)
+			bool firstSearch = true;
+			VertBufferOffsetLen firstHole;
+			firstHole.offset = 0u;
+			firstHole.len = 0u;
+			while (true)
 			{
-				insertedEntry.offset = offsetAligned;
-				giantVertBufferSubAllocs.insert(it, insertedEntry);
-				foundAHole = true;
-				break;
+				VertBufferOffsetLen& curSubAlloc = firstSearch ? firstHole : *it;
+				if (!firstSearch) it++;
+				VertBufferOffsetLen& nextSubAlloc = firstSearch ? *giantVertBufferSubAllocs.begin() : *it;
+				firstSearch = false;
+				unsigned long long offsetAligned = curSubAlloc.offset + curSubAlloc.len;
+				if (offsetAligned + totalDataSize <= nextSubAlloc.offset)
+				{
+					insertedEntry.offset = offsetAligned;
+					giantVertBufferSubAllocs.insert(it, insertedEntry);
+					foundAHole = true;
+					break;
+				}
+				if (nextSubAlloc == giantVertBufferSubAllocs.back()) break;
 			}
-			if (nextSubAlloc == giantVertBufferSubAllocs.back()) break;
 		}
+		if (!foundAHole)
+		{
+			if (giantVertBufferSubAllocs.size() == 0)
+				insertedEntry.offset = 0u;
+			else
+				insertedEntry.offset = giantVertBufferSubAllocs.back().offset + giantVertBufferSubAllocs.back().len;
+			if ((unsigned int)(insertedEntry.offset + insertedEntry.len) > HIGHOMEGA_ONE_GIANT_VERTBUFFER_SIZE)
+			{
+				tryCount++;
+				if (tryCount > 100)
+				{
+					insertedEntry = {};
+					giantVertBufferDirectoryMutex.unlock();
+					continue;
+				}
+				else
+				{
+					RemovePast();
+					FATAL_ERROR("Main engine vertex buffer not large enough.");
+				}
+			}
+			giantVertBufferSubAllocs.push_back(insertedEntry);
+		}
+		giantVertBufferDirectoryMutex.unlock();
+		break;
 	}
-	if (!foundAHole)
-	{
-		if (giantVertBufferSubAllocs.size() == 0)
-			insertedEntry.offset = 0u;
-		else
-			insertedEntry.offset = giantVertBufferSubAllocs.back().offset + giantVertBufferSubAllocs.back().len;
-		if ((unsigned int)(insertedEntry.offset + insertedEntry.len) > HIGHOMEGA_ONE_GIANT_VERTBUFFER_SIZE) { RemovePast(); FATAL_ERROR("Main engine vertex buffer not large enough."); }
-		giantVertBufferSubAllocs.push_back(insertedEntry);
-	}
-	giantVertBufferDirectoryMutex.unlock();
 
 	usingGiantVertBuffer = true;
 
@@ -3228,8 +3310,9 @@ void HIGHOMEGA::GL::BufferClass::CopyToBuffer(InstanceClass& inpInstance, Buffer
 		copyCmdBufferConstructed = true;
 	}
 
-	copyCmdBuf.WaitOnSemaphores(std::unordered_set<SemaphoreClass*>{ &semaphore, &dstBuf.semaphore });
-	copyCmdBuf.SignalSemaphores(std::unordered_set<SemaphoreClass*>{ &dstBuf.semaphore });
+	copyCmdBuf.WaitOn(std::unordered_set<Dependency*>{ this, &dstBuf });
+	copyCmdBuf.Signal(std::unordered_set<Dependency*>{ &dstBuf });
+	copyCmdBuf.AllDeps(std::unordered_set<Dependency*>{ this, & dstBuf });
 	copyCmdBuf.NoCPUSync();
 	try { copyCmdBuf.SubmitCommandBuffer(); }
 	catch (...) { RemovePast(); FATAL_ERROR("Could not submit setup cmd buffer for buffer copy"); }
@@ -3423,6 +3506,18 @@ HIGHOMEGA::GL::ShaderStage::~ShaderStage()
 	SpecializationData.info = nullptr;
 	stage.pName = nullptr;
 	ptrToInstance = nullptr;
+}
+
+void HIGHOMEGA::GL::ConstructDependencySet(DependencySet& deps, const std::vector<ShaderResource>& inResourceSet)
+{
+	deps.Clear();
+	for (const ShaderResource& curRes : inResourceSet)
+	{
+		if (curRes.IsSimultaneouslyProduced()) deps.waitOld.merge(curRes.GetAsDependencies());
+		else deps.wait.merge(curRes.GetAsDependencies());
+		if (curRes.IsProduced()) deps.signal.merge(curRes.GetAsDependencies());
+		deps.all.merge(curRes.GetAsDependencies(true));
+	}
 }
 
 CacheItem<ShaderStage>* HIGHOMEGA::GL::AddOrFindCachedShaderStage(InstanceClass & ptrToInstance, std::string shaderFile, const char * entryName, VkShaderStageFlagBits stage_bit, ShaderSpecilization* shaderSpec, std::string& shaderStageKey)
@@ -3769,9 +3864,7 @@ void HIGHOMEGA::GL::CommandBuffer::DestroyCommandBuffer()
 		cmdPoolRef = nullptr;
 		haveSetupCmdBuffer = false;
 	}
-	waitOn.clear();
-	waitOnOld.clear();
-	signal.clear();
+	deps.Clear();
 	cpuSync = true;
 }
 
@@ -3847,19 +3940,24 @@ void HIGHOMEGA::GL::CommandBuffer::EndCommandBuffer()
 	if (result != VK_SUCCESS) FATAL_ERROR("CommandBuffer: Could not end command buffer");
 }
 
-void HIGHOMEGA::GL::CommandBuffer::WaitOnSemaphores(const std::unordered_set<SemaphoreClass*>& inWaitOn)
+void HIGHOMEGA::GL::CommandBuffer::WaitOn(const std::unordered_set<Dependency*>& inWaitOn)
 {
-	waitOn = inWaitOn;
+	deps.wait = inWaitOn;
 }
 
-void HIGHOMEGA::GL::CommandBuffer::WaitOnOldSemaphores(const std::unordered_set<SemaphoreClass*>& inWaitOnOld)
+void HIGHOMEGA::GL::CommandBuffer::WaitOnOld(const std::unordered_set<Dependency*>& inWaitOnOld)
 {
-	waitOnOld = inWaitOnOld;
+	deps.waitOld = inWaitOnOld;
 }
 
-void HIGHOMEGA::GL::CommandBuffer::SignalSemaphores(const std::unordered_set<SemaphoreClass*>& inSignal)
+void HIGHOMEGA::GL::CommandBuffer::Signal(const std::unordered_set<Dependency*>& inSignal)
 {
-	signal = inSignal;
+	deps.signal = inSignal;
+}
+
+void HIGHOMEGA::GL::CommandBuffer::AllDeps(const std::unordered_set<Dependency*>& inAllDeps)
+{
+	deps.all = inAllDeps;
 }
 
 void HIGHOMEGA::GL::CommandBuffer::NoCPUSync()
@@ -3893,32 +3991,38 @@ void HIGHOMEGA::GL::CommandBuffer::SubmitCommandBuffer()
 
 	VkSubmitInfo submitInfo = {};
 	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-	for (SemaphoreClass* curSem : waitOn)
-		if (curSem->haveSemaphore && curSem->readyForWait)
+	for (Dependency* curDep : deps.wait)
+	{
+		SemaphoreClass& curSem = curDep->semaphore;
+		if (curSem.haveSemaphore && curSem.readyForWait)
 		{
-			if (curSem->binary)
+			if (curSem.binary)
 			{
 				waitValues.push_back(0u); // Nonsense
-				waitSems.push_back(curSem->semaphore);
+				waitSems.push_back(curSem.semaphore);
 			}
-			else if (curSem->signalValue > curSem->waitValue)
+			else if (curSem.signalValue > curSem.waitValue)
 			{
-				curSem->waitValue = curSem->signalValue;
-				waitValues.push_back(curSem->waitValue);
-				waitSems.push_back(curSem->semaphore);
+				curSem.waitValue = curSem.signalValue;
+				waitValues.push_back(curSem.waitValue);
+				waitSems.push_back(curSem.semaphore);
 			}
-			curSem->readyForWait = false;
+			curSem.readyForWait = false;
 		}
-	for (SemaphoreClass* curSem : waitOnOld)
-		if (curSem->haveSemaphore && curSem->readyForWait)
+	}
+	for (Dependency* curDep : deps.waitOld)
+	{
+		SemaphoreClass& curSem = curDep->semaphore;
+		if (curSem.haveSemaphore && curSem.readyForWait)
 		{
-			if (curSem->binary) FATAL_ERROR("Can't wait on old binary semaphores");
-			else if (curSem->signalValue > curSem->waitValue)
+			if (curSem.binary) FATAL_ERROR("Can't wait on old binary semaphores");
+			else if (curSem.signalValue > curSem.waitValue)
 			{
-				waitValues.push_back(curSem->waitValue);
-				waitSems.push_back(curSem->semaphore);
+				waitValues.push_back(curSem.waitValue);
+				waitSems.push_back(curSem.semaphore);
 			}
 		}
+	}
 	if (ownSemaphore.haveSemaphore && ownSemaphore.readyForWait && ownSemaphore.signalValue > ownSemaphore.waitValue)
 	{
 		ownSemaphore.waitValue = ownSemaphore.signalValue;
@@ -3927,20 +4031,23 @@ void HIGHOMEGA::GL::CommandBuffer::SubmitCommandBuffer()
 		waitSems.push_back(ownSemaphore.semaphore);
 	}
 
-	for (SemaphoreClass* curSem : signal)
-		if (curSem->haveSemaphore)
-			if (curSem->binary && !curSem->readyForWait)
+	for (Dependency* curDep : deps.signal)
+	{
+		SemaphoreClass& curSem = curDep->semaphore;
+		if (curSem.haveSemaphore)
+			if (curSem.binary && !curSem.readyForWait)
 			{
 				signalValues.push_back(0u); // Nonsense
-				curSem->readyForWait = true;
-				signalSems.push_back(curSem->semaphore);
+				curSem.readyForWait = true;
+				signalSems.push_back(curSem.semaphore);
 			}
-			else if (!curSem->binary && !curSem->readyForWait && curSem->signalValue == curSem->waitValue)
+			else if (!curSem.binary && !curSem.readyForWait && curSem.signalValue == curSem.waitValue)
 			{
-				signalValues.push_back(++curSem->signalValue);
-				curSem->readyForWait = true;
-				signalSems.push_back(curSem->semaphore);
+				signalValues.push_back(++curSem.signalValue);
+				curSem.readyForWait = true;
+				signalSems.push_back(curSem.semaphore);
 			}
+	}
 	if (ownSemaphore.haveSemaphore && !ownSemaphore.binary /* won't be */ && !ownSemaphore.readyForWait && ownSemaphore.signalValue == ownSemaphore.waitValue)
 	{
 		signalValues.push_back(++ownSemaphore.signalValue);
@@ -4219,15 +4326,26 @@ void HIGHOMEGA::GL::ImageClass::CreateMemoryForImage(QUEUE_TYPE queueType)
 	vkGetImageMemoryRequirements(cachedInstance->device, image, &memReqs);
 	getMemoryType(cachedInstance, memReqs.memoryTypeBits, MEMORY_DEVICE_LOCAL, &mem_alloc.memoryTypeIndex);
 	
-	try
+	int tryCount = 0;
+	while (true)
 	{
-		subAllocs = AllocMem(cachedInstance->device, mem_alloc, memReqs, IMAGE, cachedInstance->SupportsSparseResources());
-		haveSubAlloc = true;
-	}
-	catch (...)
-	{
-		RemovePast();
-		FATAL_ERROR("Could not allocate image memory");
+		try
+		{
+			subAllocs = AllocMem(cachedInstance->device, mem_alloc, memReqs, IMAGE, cachedInstance->SupportsSparseResources());
+			haveSubAlloc = true;
+			break;
+		}
+		catch (...)
+		{
+			tryCount++;
+			if (tryCount > 100)
+			{
+				RemovePast();
+				FATAL_ERROR("Could not allocate image memory");
+			}
+			else
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
 	}
 
 	VkResult result;
@@ -4306,15 +4424,6 @@ void HIGHOMEGA::GL::ImageClass::RemovePast()
 		FATAL_ERROR("We do not have a pointer to the Vulkan instance");
 	}
 
-	clearCmdBuffer.DestroyCommandBuffer();
-	setupStandAloneCmdBuffer.DestroyCommandBuffer();
-	setupTextureTransferCmdBuffer.DestroyCommandBuffer();
-	setupTextureGraphicsCmdBuffer.DestroyCommandBuffer();
-	uploadCmdBuffer.DestroyCommandBuffer();
-	downloadCmdBuffer.DestroyCommandBuffer();
-	copyCmdBuffer.DestroyCommandBuffer();
-
-	semaphore.RemovePast();
 	if ((haveKTXVulkanTexture && ktx2VDIRef) || haveImageView || layerView.size()) Instance.GPUFlush();
 	if (haveKTXVulkanTexture && ktx2VDIRef)
 	{
@@ -4327,17 +4436,19 @@ void HIGHOMEGA::GL::ImageClass::RemovePast()
 		subAllocCallbacks.memoryUnmapFuncPtr = HIGHOMEGA::GL::MEMORY_MANAGER::LIBKTX2::UnmapMemoryCWrapper;
 		subAllocCallbacks.freeMemFuncPtr = HIGHOMEGA::GL::MEMORY_MANAGER::LIBKTX2::FreeMemCWrapper;
 		ktxVulkanTexture_Destruct_WithSuballocator(&ktxVulkanTexture, ktx2VDIRef->elem.ktxVDI.device, nullptr, &subAllocCallbacks);
-		{std::unique_lock <std::mutex> lk(ktx2VDIPools.mtx);
-		ktx2VDIPools.dir[ktx2VDIRef->keyRef].elemCount--;
-		if (ktx2VDIPools.dir[ktx2VDIRef->keyRef].elemCount == 0)
 		{
-			ktx2VDIPools.dir[ktx2VDIRef->keyRef].elem.Destroy();
-			ktx2VDIPools.dir.erase(ktx2VDIRef->keyRef);
-		}}
+			std::unique_lock <std::mutex> lk(ktx2VDIPools.mtx);
+			ktx2VDIPools.dir[ktx2VDIRef->keyRef].elemCount--;
+			if (ktx2VDIPools.dir[ktx2VDIRef->keyRef].elemCount == 0)
+			{
+				ktx2VDIPools.dir[ktx2VDIRef->keyRef].elem.Destroy();
+				ktx2VDIPools.dir.erase(ktx2VDIRef->keyRef);
+			}
+		}
 		ktx2VDIRef = nullptr;
 	}
 	if (haveImageView) vkDestroyImageView(cachedInstance->device, view, nullptr);
-	for (VkImageView & curView : layerView) {
+	for (VkImageView& curView : layerView) {
 		vkDestroyImageView(cachedInstance->device, curView, nullptr);
 	}
 	layerView.clear();
@@ -4932,8 +5043,9 @@ void HIGHOMEGA::GL::ImageClass::ClearColors(std::vector <ImageClass *> & images,
 		images[0]->recordedClearCmdBuffer = true;
 	}
 
-	images[0]->clearCmdBuffer.WaitOnSemaphores(std::unordered_set<SemaphoreClass*>{ &images[0]->semaphore });
-	images[0]->clearCmdBuffer.SignalSemaphores(std::unordered_set<SemaphoreClass*>{ &images[0]->semaphore });
+	images[0]->clearCmdBuffer.WaitOn(std::unordered_set<Dependency*>{ images[0] });
+	images[0]->clearCmdBuffer.Signal(std::unordered_set<Dependency*>{ images[0] });
+	images[0]->clearCmdBuffer.AllDeps(std::unordered_set<Dependency*>{ images[0] });
 	images[0]->clearCmdBuffer.NoCPUSync();
 	try { images[0]->clearCmdBuffer.SubmitCommandBuffer(); }
 	catch (...) { FATAL_ERROR("Could not submit setup cmd buffer for clear color"); }
@@ -5154,7 +5266,6 @@ void HIGHOMEGA::GL::FramebufferClass::RemovePast(int numFrameBuffersToDestroy)
 		FATAL_ERROR("We do not have a pointer to the Vulkan instance");
 	}
 
-	Instance.GPUFlush();
 	if (haveRenderPass) vkDestroyRenderPass(cachedInstance->device, renderPass, nullptr);
 	if (mode == ON_SCREEN)
 	{
@@ -5522,7 +5633,7 @@ void HIGHOMEGA::GL::KHR_RT::RTAccelStruct::RemoveAccelStruct()
 {
 	if (hasAccelStruct && ptrToInstance && ptrToInstance->SupportsHWRT())
 	{
-		ptrToInstance->GPUFlush();
+		Instance.GPUFlush();
 		RTInstance::fpDestroyAccelerationStructureKHR(ptrToInstance->device, accelStruct, nullptr);
 	}
 
@@ -5633,8 +5744,9 @@ void HIGHOMEGA::GL::KHR_RT::RTAccelStruct::CreateAccelStruct(bool isBlas, VkAcce
 		const VkAccelerationStructureBuildRangeInfoKHR* pBuildOffsetInfo = &buildOffsetInfo;
 		RTInstance::fpCmdBuildAccelerationStructuresKHR(tlasCreateCmdBuf.cmdBuffer, 1, &accelerationStructureBuildGeomInfo, &pBuildOffsetInfo);
 
-		tlasCreateCmdBuf.WaitOnSemaphores(std::unordered_set<SemaphoreClass*>{&semaphore, &rtInstanceBuffer->semaphore});
-		tlasCreateCmdBuf.SignalSemaphores(std::unordered_set<SemaphoreClass*>{&semaphore});
+		tlasCreateCmdBuf.WaitOn(std::unordered_set<Dependency*>{this, rtInstanceBuffer});
+		tlasCreateCmdBuf.Signal(std::unordered_set<Dependency*>{this});
+		tlasCreateCmdBuf.AllDeps(std::unordered_set<Dependency*>{this, rtInstanceBuffer});
 		tlasCreateCmdBuf.NoCPUSync();
 		tlasCreateCmdBuf.EndCommandBuffer();
 		tlasCreateCmdBuf.SubmitCommandBuffer();
@@ -5720,8 +5832,9 @@ void HIGHOMEGA::GL::KHR_RT::RTAccelStruct::UpdateAccelStruct(bool isBlas, VkAcce
 			reuseUpdateCmdBuffer = true;
 		}
 
-		tlasUpdateCmdBuf.WaitOnSemaphores(std::unordered_set<SemaphoreClass*>{&semaphore, &rtInstanceBuffer->semaphore});
-		tlasUpdateCmdBuf.SignalSemaphores(std::unordered_set<SemaphoreClass*>{&semaphore});
+		tlasUpdateCmdBuf.WaitOn(std::unordered_set<Dependency*>{this, rtInstanceBuffer});
+		tlasUpdateCmdBuf.Signal(std::unordered_set<Dependency*>{this});
+		tlasUpdateCmdBuf.AllDeps(std::unordered_set<Dependency*>{this, rtInstanceBuffer});
 		tlasUpdateCmdBuf.NoCPUSync();
 		tlasUpdateCmdBuf.EnableSafeResubmit();
 		tlasUpdateCmdBuf.SubmitCommandBuffer();
@@ -6674,8 +6787,9 @@ void HIGHOMEGA::GL::KHR_RT::RTScene::CreateOrUpdateRTResources(RTScene* optional
 				optionalScene->previousUpdateHash = updateHash;
 			}
 
-			optionalScene->batchBlasBuildCmdBuf.WaitOnSemaphores(std::unordered_set<SemaphoreClass*>{&optionalScene->semaphore});
-			optionalScene->batchBlasBuildCmdBuf.SignalSemaphores(std::unordered_set<SemaphoreClass*>{&optionalScene->semaphore});
+			optionalScene->batchBlasBuildCmdBuf.WaitOn(std::unordered_set<Dependency*>{optionalScene});
+			optionalScene->batchBlasBuildCmdBuf.Signal(std::unordered_set<Dependency*>{optionalScene});
+			optionalScene->batchBlasBuildCmdBuf.AllDeps(std::unordered_set<Dependency*>{optionalScene});
 			optionalScene->batchBlasBuildCmdBuf.NoCPUSync();
 			optionalScene->batchBlasBuildCmdBuf.EnableSafeResubmit();
 			optionalScene->batchBlasBuildCmdBuf.SubmitCommandBuffer();
@@ -6784,7 +6898,6 @@ void HIGHOMEGA::GL::KHR_RT::RTTracelet::Submit(unsigned int inpWidth, unsigned i
 
 	if (!recordedCmdBuf)
 	{
-		ptrToInstance->GPUFlush();
 		if (!recordedPSO)
 		{
 			DSL.CreateDescriptorSetLayout(inpTracingResources, ptrToInstance);
@@ -6795,6 +6908,7 @@ void HIGHOMEGA::GL::KHR_RT::RTTracelet::Submit(unsigned int inpWidth, unsigned i
 		}
 		else if (updateResources)
 		{
+			traceCmdBuf.WaitForCompletion();
 			DS.RewriteDescriptorSets(inpTracingResources);
 		}
 
@@ -6806,15 +6920,7 @@ void HIGHOMEGA::GL::KHR_RT::RTTracelet::Submit(unsigned int inpWidth, unsigned i
 				break;
 			}
 
-		waitSems.clear();
-		waitOldSems.clear();
-		signalSems.clear();
-		for (ShaderResource& curRes : inpTracingResources)
-		{
-			if (curRes.IsSimultaneouslyProduced()) waitOldSems.merge(curRes.GetAsDependencies());
-			else waitSems.merge(curRes.GetAsDependencies());
-			if (curRes.IsProduced()) signalSems.merge(curRes.GetAsDependencies());
-		}
+		ConstructDependencySet(deps, inpTracingResources);
 
 		traceCmdBuf.BeginCommandBuffer(*ptrToInstance);
 
@@ -6840,9 +6946,10 @@ void HIGHOMEGA::GL::KHR_RT::RTTracelet::Submit(unsigned int inpWidth, unsigned i
 		recordedCmdBuf = true;
 	}
 
-	traceCmdBuf.WaitOnSemaphores(waitSems);
-	traceCmdBuf.WaitOnOldSemaphores(waitOldSems);
-	traceCmdBuf.SignalSemaphores(signalSems);
+	traceCmdBuf.WaitOn(deps.wait);
+	traceCmdBuf.WaitOnOld(deps.waitOld);
+	traceCmdBuf.Signal(deps.signal);
+	traceCmdBuf.AllDeps(deps.all);
 	if (!doCPUSync) traceCmdBuf.NoCPUSync();
 	traceCmdBuf.SubmitCommandBuffer();
 }
